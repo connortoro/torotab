@@ -1,0 +1,142 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink-0: #0a0a0a;
+  --color-ink-1: #111111;
+  --color-ink-2: #1a1a1a;
+  --color-line: #262626;
+  --color-line-2: #3a3a3a;
+  --color-fg-0: #fafafa;
+  --color-fg-1: #d4d4d4;
+  --color-fg-2: #a3a3a3;
+  --color-fg-3: #5c5c5c;
+  --color-amber: #3fb950;
+  --color-amber-hi: #56d364;
+  --color-alert: #f85149;
+}
+
+@theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--color-ink-0);
+  color: var(--color-fg-0);
+}
+
+/* Clean rounded range slider with accent fill */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  height: 16px;
+  cursor: pointer;
+  --fill: 60%;
+}
+
+input[type="range"].studio-slider:focus-visible {
+  outline: none;
+}
+
+input[type="range"].studio-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--color-amber) var(--fill),
+    color-mix(in srgb, var(--color-fg-0) 12%, transparent) var(--fill)
+  );
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  border: 0;
+  background: var(--color-fg-0);
+  box-shadow: 0 0 0 3px var(--color-ink-1);
+  transition: transform 120ms ease;
+}
+
+input[type="range"].studio-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+
+input[type="range"].studio-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 3px var(--color-ink-1),
+    0 0 0 5px color-mix(in srgb, var(--color-amber) 60%, transparent);
+}
+
+input[type="range"].studio-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--color-fg-0) 12%, transparent);
+}
+
+input[type="range"].studio-slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--color-amber);
+}
+
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  border: 0;
+  background: var(--color-fg-0);
+  box-shadow: 0 0 0 3px var(--color-ink-1);
+}
+
+/* Linear slide loader keyframe */
+@keyframes slide-bar {
+  0% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(96px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+.animate-slide-bar {
+  animation: slide-bar 1.2s ease-in-out infinite;
+}
+
+/* Subtle rounded dark scrollbar */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-line-2);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-fg-3);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}

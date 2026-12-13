@@ -1,0 +1,299 @@
+import * as alphaTab from "@coderline/alphatab";
+import { parseAsciiTab } from "./asciiParser";
+import {
+  LegatoType,
+  TabChord,
+  TabMeasure,
+  TabNote,
+  TabSong,
+  TabTrack,
+  midiToTuningLabel,
+} from "./types";
+
+const TICKS_PER_BEAT = 960;
+
+function detectFormat(fileName?: string): string {
+  if (!fileName) return "GP";
+  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+  switch (ext) {
+    case "gp":
+    case "gp3":
+    case "gp4":
+    case "gp5":
+    case "gpx":
+      return ext.toUpperCase();
+    case "xml":
+    case "musicxml":
+    case "mxl":
+      return "MusicXML";
+    case "atex":
+      return "AlphaTex";
+    case "txt":
+    case "tab":
+      return "ASCII";
+    default:
+      return ext.toUpperCase() || "TAB";
+  }
+}
+
+function velocityFromDynamic(dynamicValue?: number): number {
+  // alphaTab DynamicValue enum: PPP=0 .. FFF=7
+  switch (dynamicValue) {
+    case 0:
+      return 0.35;
+    case 1:
+      return 0.45;
+    case 2:
+      return 0.55;
+    case 3:
+      return 0.68;
+    case 4:
+      return 0.78;
+    case 5:
+      return 0.88;
+    case 6:
+      return 0.95;
+    case 7:
+      return 1.0;
+    default:
+      return 0.82;
+  }
+}
+
+function mapSlideOut(slideOutType?: number): TabNote["slideOut"] {
+  // alphaTab SlideOutType: None=0, Shift=1, Legato=2, OutUp=3, OutDown=4
+  switch (slideOutType) {
+    case 1:
+      return "shift";
+    case 2:
+      return "legato";
+    case 3:
+      return "up";
+    case 4:
+      return "down";
+    default:
+      return undefined;
+  }
+}
+
+function normalizeAlphaTabScore(
+  score: alphaTab.model.Score,
+  fileName?: string
+): TabSong {
+  const initialBpm = score.tempo > 0 ? score.tempo : 120;
+  let currentBpm = initialBpm;
+
+  const measures: TabMeasure[] = score.masterBars.map((mb, idx) => {
+    if (mb.tempoAutomations && mb.tempoAutomations.length > 0) {
+      const firstTempo = mb.tempoAutomations[0].value;
+      if (firstTempo > 0) currentBpm = firstTempo;
+    }
+
+    const startBeat = mb.start / TICKS_PER_BEAT;
+    const nextMb = score.masterBars[idx + 1];
+    const durationTicks = nextMb
+      ? Math.max(1, nextMb.start - mb.start)
+      : mb.calculateDuration();
+    const durationBeats = durationTicks / TICKS_PER_BEAT;
+
+    return {
+      index: idx,
+      number: idx + 1,
+      startBeat,
+      durationBeats,
+      timeSignature: [
+        mb.timeSignatureNumerator || 4,
+        mb.timeSignatureDenominator || 4,
+      ],
+      bpm: currentBpm,
+      section: mb.section?.text || undefined,
+    };
+  });
+
+  const lastMeasure = measures[measures.length - 1];
+  const totalBeats = lastMeasure
+    ? lastMeasure.startBeat + lastMeasure.durationBeats
+    : 4;
+
+  const tracks: TabTrack[] = [];
+
+  for (const track of score.tracks) {
+    const staff = track.staves[0];
+    if (!staff) continue;
+
+    const isPercussion = staff.isPercussion;
+    const rawTuning =
+      staff.stringTuning?.tunings && staff.stringTuning.tunings.length > 0
+        ? Array.from(staff.stringTuning.tunings)
+        : [64, 59, 55, 50, 45, 40];
+
+    const numStrings = rawTuning.length;
+    // Detect if tuning is flat-based (like Eb standard) vs sharp/natural
+    const preferFlats = true;
+    const tuningNames = rawTuning.map((midi) =>
+      midiToTuningLabel(midi, preferFlats)
+    );
+
+    const notes: TabNote[] = [];
+    const chords: TabChord[] = [];
+    const seenChordKey = new Set<string>();
+    const capo = staff.capo || 0;
+
+    let noteCounter = 0;
+
+    for (let barIdx = 0; barIdx < staff.bars.length; barIdx++) {
+      const bar = staff.bars[barIdx];
+      const measure = measures[barIdx];
+      if (!measure) continue;
+
+      for (const voice of bar.voices) {
+        if (voice.isEmpty) continue;
+
+        for (const beat of voice.beats) {
+          const beatStart = beat.absolutePlaybackStart / TICKS_PER_BEAT;
+          const beatDuration = Math.max(
+            0.0625,
+            beat.playbackDuration / TICKS_PER_BEAT
+          );
+
+          if (beat.chord?.name) {
+            const key = `${beatStart.toFixed(3)}:${beat.chord.name}`;
+            if (!seenChordKey.has(key)) {
+              seenChordKey.add(key);
+              chords.push({ beat: beatStart, name: beat.chord.name });
+            }
+          }
+
+          if (beat.isRest || beat.notes.length === 0) continue;
+
+          for (const n of beat.notes) {
+            // alphaTab strings are 1-based from lowest string (1) to highest string (numStrings)
+            const stringIndex = Math.max(
+              0,
+              Math.min(numStrings - 1, numStrings - n.string)
+            );
+            const openMidi = rawTuning[stringIndex] ?? 40;
+            const fret = Math.max(0, n.fret);
+            const midi = n.realValue > 0 ? n.realValue : openMidi + capo + fret;
+
+            let legato: LegatoType | undefined;
+            let legatoFromBeat: number | undefined;
+            if (n.hammerPullOrigin) {
+              legato =
+                n.fret >= n.hammerPullOrigin.fret ? "hammer" : "pull";
+              legatoFromBeat =
+                n.hammerPullOrigin.beat.absolutePlaybackStart / TICKS_PER_BEAT;
+            }
+
+            notes.push({
+              id: `t${track.index}-n${noteCounter++}`,
+              measureIndex: barIdx,
+              startBeat: beatStart,
+              durationBeats: beatDuration,
+              stringIndex,
+              fret,
+              midi,
+              isDead: Boolean(n.isDead),
+              isGhost: Boolean(n.isGhost),
+              isHarmonic: n.harmonicType !== 0,
+              isPalmMuted: Boolean(n.isPalmMute),
+              isTiedContinuation: Boolean(n.isTieDestination),
+              legato,
+              legatoFromBeat,
+              slideOut: mapSlideOut(n.slideOutType),
+              hasBend: Boolean(n.hasBend),
+              hasVibrato: n.vibrato !== 0,
+              velocity: velocityFromDynamic(n.dynamics),
+            });
+          }
+        }
+      }
+    }
+
+    notes.sort(
+      (a, b) => a.startBeat - b.startBeat || a.stringIndex - b.stringIndex
+    );
+    chords.sort((a, b) => a.beat - b.beat);
+
+    tracks.push({
+      index: track.index,
+      name: track.name?.trim() || `Track ${track.index + 1}`,
+      isPercussion,
+      tuningMidi: rawTuning,
+      tuningNames,
+      capo,
+      notes,
+      chords,
+    });
+  }
+
+  return {
+    title: score.title?.trim() || (fileName ? fileName.replace(/\.[^/.]+$/, "") : "Untitled"),
+    artist: score.artist?.trim() || "Unknown Artist",
+    album: score.album?.trim() || undefined,
+    sourceFormat: detectFormat(fileName),
+    fileName,
+    initialBpm,
+    totalBeats,
+    measures,
+    tracks,
+  };
+}
+
+export async function parseTabBytes(
+  bytes: Uint8Array,
+  fileName?: string
+): Promise<TabSong> {
+  const ext = fileName?.split(".").pop()?.toLowerCase() ?? "";
+
+  // If it's clearly a plain ASCII tab (.txt / .tab), try ASCII parser first (unless it's AlphaTex)
+  if (ext === "txt" || ext === "tab") {
+    const text = new TextDecoder("utf-8").decode(bytes);
+    try {
+      return parseAsciiTab(text, fileName);
+    } catch {
+      // Fall through to alphaTab (might be AlphaTex)
+    }
+  }
+
+  try {
+    const settings = new alphaTab.Settings();
+    const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(
+      bytes,
+      settings
+    );
+    return normalizeAlphaTabScore(score, fileName);
+  } catch (err) {
+    // Fallback: try ASCII tab parser in case someone dropped an extensionless text tab
+    try {
+      const text = new TextDecoder("utf-8").decode(bytes);
+      return parseAsciiTab(text, fileName);
+    } catch {
+      const message =
+        err instanceof Error ? err.message : "Unsupported tab file format.";
+      throw new Error(`Unable to parse "${fileName || "file"}": ${message}`);
+    }
+  }
+}
+
+export async function parseTabFile(file: File): Promise<TabSong> {
+  const buffer = await file.arrayBuffer();
+  return parseTabBytes(new Uint8Array(buffer), file.name);
+}
+
+/**
+ * Returns the index of the best default guitar (non-percussion) track.
+ */
+export function pickDefaultTrackIndex(song: TabSong): number {
+  const sixString = song.tracks.findIndex(
+    (t) => !t.isPercussion && t.tuningMidi.length === 6 && t.notes.length > 0
+  );
+  if (sixString !== -1) return sixString;
+
+  const anyPitched = song.tracks.findIndex(
+    (t) => !t.isPercussion && t.notes.length > 0
+  );
+  if (anyPitched !== -1) return anyPitched;
+
+  return 0;
+}

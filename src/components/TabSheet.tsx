@@ -1,0 +1,697 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { TabPlaybackEngine } from "@/lib/audio/playbackEngine";
+import { TabMeasure, TabSong, TabTrack } from "@/lib/tab/types";
+import { TabTheme } from "@/lib/theme";
+
+interface TabSheetProps {
+  song: TabSong;
+  track: TabTrack;
+  engine: TabPlaybackEngine;
+  isPlaying: boolean;
+  measuresPerRow: number;
+  theme: TabTheme;
+  onSeek: (beat: number) => void;
+  onPlayheadUpdate?: (beat: number, measureIndex: number) => void;
+}
+
+interface SheetRow {
+  rowIndex: number;
+  measures: TabMeasure[];
+  startBeat: number;
+  endBeat: number;
+  totalBeats: number;
+}
+
+const GUTTER_WIDTH = 64;
+const RIGHT_PADDING = 28;
+const ROW_HEIGHT = 204;
+const ROW_GAP = 16;
+const ROW_STRIDE = ROW_HEIGHT + ROW_GAP;
+const TOP_CANVAS_PAD = 12;
+const BOTTOM_CANVAS_PAD = 24;
+
+const ROW_HEADER_HEIGHT = 40;
+const ROW_BOTTOM_PAD = 24;
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+/**
+ * Window-scrolled virtualized stacked tab sheet.
+ * Renders only visible rows onto a sticky viewport-tall retina canvas so
+ * the whole page (title + header) scrolls naturally while keeping 120fps.
+ */
+export const TabSheet: React.FC<TabSheetProps> = ({
+  song,
+  track,
+  engine,
+  isPlaying,
+  measuresPerRow,
+  theme,
+  onSeek,
+  onPlayheadUpdate,
+}) => {
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const isDraggingRef = useRef(false);
+  const lastFollowedRowRef = useRef(-1);
+  const lastUiReportRef = useRef(0);
+
+  const [canvasDims, setCanvasDims] = useState({ width: 1000, height: 700 });
+
+  const rows: SheetRow[] = useMemo(() => {
+    const perRow = Math.max(1, measuresPerRow);
+    const out: SheetRow[] = [];
+    for (let i = 0; i < song.measures.length; i += perRow) {
+      const slice = song.measures.slice(i, i + perRow);
+      const startBeat = slice[0].startBeat;
+      const last = slice[slice.length - 1];
+      const endBeat = last.startBeat + last.durationBeats;
+      out.push({
+        rowIndex: out.length,
+        measures: slice,
+        startBeat,
+        endBeat,
+        totalBeats: Math.max(1, endBeat - startBeat),
+      });
+    }
+    return out;
+  }, [song.measures, measuresPerRow]);
+
+  const totalContentHeight =
+    TOP_CANVAS_PAD +
+    Math.max(1, rows.length) * ROW_STRIDE -
+    ROW_GAP +
+    BOTTOM_CANVAS_PAD;
+
+  const measureHasNotes = useMemo(() => {
+    const set = new Set<number>();
+    for (const n of track.notes) {
+      set.add(n.measureIndex);
+    }
+    return set;
+  }, [track.notes]);
+
+  useEffect(() => {
+    lastFollowedRowRef.current = -1;
+  }, [song]);
+
+  // Track container width & window viewport height
+  useEffect(() => {
+    const el = outerRef.current;
+    if (!el) return;
+
+    const update = () => {
+      const w = el.clientWidth;
+      const h = Math.min(totalContentHeight, window.innerHeight);
+      if (w > 0 && h > 0) {
+        setCanvasDims({ width: Math.floor(w), height: Math.floor(h) });
+      }
+    };
+
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [totalContentHeight]);
+
+  useEffect(() => {
+    let rafId = 0;
+    const canvas = canvasRef.current;
+    const outerEl = outerRef.current;
+    if (!canvas || !outerEl) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const c = theme.canvas;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(canvasDims.width * dpr);
+    canvas.height = Math.floor(canvasDims.height * dpr);
+
+    const numStrings = Math.max(4, track.tuningMidi.length);
+    const laneLeft = GUTTER_WIDTH;
+    const laneRight = Math.max(laneLeft + 200, canvasDims.width - RIGHT_PADDING);
+    const laneWidth = laneRight - laneLeft;
+
+    const monoFont =
+      getComputedStyle(document.documentElement)
+        .getPropertyValue("--font-mono")
+        .trim() || "ui-monospace, SFMono-Regular, Menlo, monospace";
+    const sansFont =
+      getComputedStyle(document.documentElement)
+        .getPropertyValue("--font-sans")
+        .trim() || "ui-sans-serif, system-ui, sans-serif";
+
+    const findRowForBeat = (beat: number): number => {
+      let lo = 0;
+      let hi = rows.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const r = rows[mid];
+        if (beat < r.startBeat) hi = mid - 1;
+        else if (beat >= r.endBeat && mid < rows.length - 1) lo = mid + 1;
+        else return mid;
+      }
+      return Math.max(0, Math.min(rows.length - 1, lo));
+    };
+
+    const render = (now: number) => {
+      const playheadBeat = engine.getCurrentBeat();
+      const activeRowIdx = findRowForBeat(playheadBeat);
+
+      if (onPlayheadUpdate && now - lastUiReportRef.current > 65) {
+        lastUiReportRef.current = now;
+        onPlayheadUpdate(playheadBeat, engine.getMeasureAtBeat(playheadBeat));
+      }
+
+      // Compute how far the outer container has scrolled past the sticky canvas
+      const outerRect = outerEl.getBoundingClientRect();
+      const canvasRect = canvas.getBoundingClientRect();
+      const scrollOffset = canvasRect.top - outerRect.top;
+
+      // Smoothly auto-scroll window when playing moves to a new row
+      if (isPlaying && activeRowIdx !== lastFollowedRowRef.current) {
+        lastFollowedRowRef.current = activeRowIdx;
+        const rowTopPage =
+          window.scrollY + outerRect.top + TOP_CANVAS_PAD + activeRowIdx * ROW_STRIDE;
+        const rowBottomPage = rowTopPage + ROW_HEIGHT;
+        const safeTop = window.scrollY + 32;
+        const safeBottom = window.scrollY + window.innerHeight - 116;
+
+        if (rowTopPage < safeTop || rowBottomPage > safeBottom) {
+          window.scrollTo({
+            top: Math.max(0, rowTopPage - 72),
+            behavior: "smooth",
+          });
+        }
+      }
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
+      ctx.fillStyle = c.bg;
+      ctx.fillRect(0, 0, canvasDims.width, canvasDims.height);
+
+      const firstVisible = Math.max(
+        0,
+        Math.floor((scrollOffset - TOP_CANVAS_PAD) / ROW_STRIDE)
+      );
+      const lastVisible = Math.min(
+        rows.length - 1,
+        Math.ceil((scrollOffset + canvasDims.height - TOP_CANVAS_PAD) / ROW_STRIDE)
+      );
+
+      const notes = track.notes;
+      const chords = track.chords;
+
+      for (let rIdx = firstVisible; rIdx <= lastVisible; rIdx++) {
+        const row = rows[rIdx];
+        const rowY = TOP_CANVAS_PAD + rIdx * ROW_STRIDE - scrollOffset;
+        const isActiveRow = rIdx === activeRowIdx;
+        const isPastRow = rIdx < activeRowIdx;
+
+        // Row surface
+        ctx.fillStyle = isActiveRow ? c.rowActiveBg : c.rowBg;
+        ctx.fillRect(0, rowY, canvasDims.width, ROW_HEIGHT);
+
+        // Top & bottom hairlines
+        ctx.strokeStyle = isActiveRow ? c.rowActiveBorder : c.rowBorder;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, Math.round(rowY) + 0.5);
+        ctx.lineTo(canvasDims.width, Math.round(rowY) + 0.5);
+        ctx.moveTo(0, Math.round(rowY + ROW_HEIGHT) - 0.5);
+        ctx.lineTo(canvasDims.width, Math.round(rowY + ROW_HEIGHT) - 0.5);
+        ctx.stroke();
+
+        // Active left edge accent
+        if (isActiveRow) {
+          ctx.fillStyle = c.accent;
+          ctx.fillRect(0, rowY, 2.5, ROW_HEIGHT);
+        }
+
+        const stringTop = rowY + ROW_HEADER_HEIGHT;
+        const stringBottom = rowY + ROW_HEIGHT - ROW_BOTTOM_PAD;
+        const stringSpacing =
+          (stringBottom - stringTop) / Math.max(1, numStrings - 1);
+
+        const rowSpanBeats =
+          row.measures.length < measuresPerRow
+            ? Math.max(row.totalBeats, measuresPerRow * 4)
+            : row.totalBeats;
+
+        const beatToX = (b: number) =>
+          laneLeft + ((b - row.startBeat) / rowSpanBeats) * laneWidth;
+
+        // 1. Left Tuning Gutter
+        ctx.fillStyle = isActiveRow ? c.gutterActiveBg : c.gutterBg;
+        ctx.fillRect(
+          isActiveRow ? 2.5 : 0,
+          rowY + 1,
+          GUTTER_WIDTH - (isActiveRow ? 2.5 : 0),
+          ROW_HEIGHT - 2
+        );
+
+        ctx.strokeStyle = c.gutterBorder;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(GUTTER_WIDTH - 0.5, rowY + 1);
+        ctx.lineTo(GUTTER_WIDTH - 0.5, rowY + ROW_HEIGHT - 1);
+        ctx.stroke();
+
+        ctx.font = `600 11px ${monoFont}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = isActiveRow ? c.accent : c.barNum;
+        ctx.fillText("TAB", GUTTER_WIDTH / 2, rowY + 18);
+
+        for (let s = 0; s < numStrings; s++) {
+          const sy = stringTop + s * stringSpacing;
+          const rawLabel = track.tuningNames[s] ?? "E";
+          const baseNote = rawLabel[0];
+          const accidental = rawLabel.slice(1);
+
+          if (accidental) {
+            ctx.font = `500 13px ${sansFont}`;
+            ctx.fillStyle = isActiveRow ? c.tuningActiveText : c.tuningText;
+            ctx.fillText(baseNote, GUTTER_WIDTH / 2 - 4, sy + 0.5);
+            ctx.font = `500 10px ${sansFont}`;
+            ctx.fillStyle = c.tuningAccidental;
+            ctx.fillText(accidental, GUTTER_WIDTH / 2 + 5, sy + 1);
+          } else {
+            ctx.font = `500 13px ${sansFont}`;
+            ctx.fillStyle = isActiveRow ? c.tuningActiveText : c.tuningText;
+            ctx.fillText(baseNote, GUTTER_WIDTH / 2, sy + 0.5);
+          }
+        }
+
+        // 2. String Lines
+        ctx.strokeStyle = isActiveRow ? c.stringLineActive : c.stringLine;
+        ctx.lineWidth = 1;
+        const rowEndX = beatToX(row.endBeat);
+        for (let s = 0; s < numStrings; s++) {
+          const sy = Math.round(stringTop + s * stringSpacing) + 0.5;
+          ctx.beginPath();
+          ctx.moveTo(laneLeft, sy);
+          ctx.lineTo(rowEndX, sy);
+          ctx.stroke();
+        }
+
+        // 3. Measure Barlines, Bar Numbers, Beat Ticks, Sections, REST
+        for (let mIdx = 0; mIdx < row.measures.length; mIdx++) {
+          const m = row.measures[mIdx];
+          const mx = beatToX(m.startBeat);
+          const mEndX = beatToX(m.startBeat + m.durationBeats);
+
+          ctx.strokeStyle = c.barline;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(Math.round(mx) + 0.5, rowY + 12);
+          ctx.lineTo(Math.round(mx) + 0.5, stringBottom + 6);
+          ctx.stroke();
+
+          if (mIdx === row.measures.length - 1) {
+            ctx.beginPath();
+            ctx.moveTo(Math.round(mEndX) + 0.5, rowY + 12);
+            ctx.lineTo(Math.round(mEndX) + 0.5, stringBottom + 6);
+            ctx.stroke();
+          }
+
+          ctx.font = `500 10px ${monoFont}`;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = c.barNum;
+          ctx.fillText(String(m.number), mx + 6, rowY + 13);
+
+          if (m.section) {
+            ctx.font = `600 10px ${sansFont}`;
+            ctx.fillStyle = c.sectionText;
+            ctx.fillText(m.section.toUpperCase(), mx + 30, rowY + 13);
+          }
+
+          const beatsInMeasure = Math.max(1, Math.round(m.durationBeats));
+          ctx.strokeStyle = c.beatTick;
+          ctx.lineWidth = 1;
+          for (let b = 1; b < beatsInMeasure; b++) {
+            const tx = beatToX(m.startBeat + b);
+            ctx.beginPath();
+            ctx.moveTo(Math.round(tx) + 0.5, rowY + 23);
+            ctx.lineTo(Math.round(tx) + 0.5, rowY + 29);
+            ctx.stroke();
+          }
+
+          if (!measureHasNotes.has(m.index) && m.durationBeats >= 2) {
+            const midX = (mx + mEndX) / 2;
+            const midY = (stringTop + stringBottom) / 2;
+            ctx.font = `500 10px ${monoFont}`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = c.restText;
+            ctx.fillText("REST", midX, midY);
+          }
+        }
+
+        // 4. Chord labels
+        for (let i = 0; i < chords.length; i++) {
+          const ch = chords[i];
+          if (ch.beat < row.startBeat - 0.01) continue;
+          if (ch.beat >= row.endBeat - 0.01) break;
+
+          const cx = Math.round(beatToX(ch.beat));
+          ctx.fillStyle = isPastRow ? c.chordPastBar : c.accent;
+          ctx.fillRect(cx - 1, rowY + 17, 2, 14);
+
+          ctx.font = `600 12px ${sansFont}`;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = isPastRow ? c.chordPastText : c.chordText;
+          ctx.fillText(ch.name, cx + 5, rowY + 24);
+        }
+
+        // 5. Binary search notes inside row
+        let lo = 0;
+        let hi = notes.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (notes[mid].startBeat < row.startBeat - 0.001) lo = mid + 1;
+          else hi = mid;
+        }
+
+        const rowNotes = [];
+        for (let i = lo; i < notes.length; i++) {
+          const n = notes[i];
+          if (n.startBeat >= row.endBeat - 0.001) break;
+          rowNotes.push(n);
+        }
+
+        const playheadX = isActiveRow ? beatToX(playheadBeat) : -1;
+
+        // 6. Pass A: Sustain bars, legato slurs, slides
+        for (let i = 0; i < rowNotes.length; i++) {
+          const n = rowNotes[i];
+          const nx = beatToX(n.startBeat);
+          const ny = stringTop + n.stringIndex * stringSpacing;
+          const clippedEndBeat = Math.min(row.endBeat, n.startBeat + n.durationBeats);
+          const endX = beatToX(clippedEndBeat);
+
+          const isRinging =
+            playheadBeat >= n.startBeat - 0.02 &&
+            playheadBeat <= n.startBeat + n.durationBeats;
+          const isPast = playheadBeat > n.startBeat + n.durationBeats;
+
+          if (!n.isDead && n.durationBeats >= 0.35 && endX - nx > 18) {
+            const tailStart = nx + 11;
+            const tailEnd = Math.max(tailStart + 3, endX - 5);
+
+            if (isRinging && isActiveRow) {
+              const splitX = Math.max(tailStart, Math.min(tailEnd, playheadX));
+              if (splitX > tailStart) {
+                ctx.save();
+                ctx.shadowColor = c.accentGlow;
+                ctx.shadowBlur = 6;
+                ctx.fillStyle = c.accent;
+                ctx.fillRect(tailStart, ny - 1.5, splitX - tailStart, 3);
+                ctx.restore();
+              }
+              if (tailEnd > splitX) {
+                ctx.fillStyle = c.sustainUpcoming;
+                ctx.fillRect(splitX, ny - 1.25, tailEnd - splitX, 2.5);
+              }
+              ctx.fillStyle =
+                playheadX >= tailEnd - 2 ? c.accent : c.sustainUpcoming;
+              ctx.fillRect(tailEnd, ny - 3.5, 1.5, 7);
+            } else {
+              ctx.fillStyle = isPast ? c.sustainPast : c.sustainUpcoming;
+              ctx.fillRect(tailStart, ny - 1.25, tailEnd - tailStart, 2.5);
+              ctx.fillRect(tailEnd, ny - 3, 1.5, 6);
+            }
+          }
+
+          if (
+            n.legato &&
+            n.legatoFromBeat !== undefined &&
+            n.legatoFromBeat >= row.startBeat - 0.01
+          ) {
+            const fromX = beatToX(n.legatoFromBeat);
+            const span = nx - fromX;
+            if (span > 10 && span < 220) {
+              const midX = (fromX + nx) / 2;
+              const arcY = ny - 10;
+
+              ctx.strokeStyle = isRinging
+                ? c.accent
+                : isPast
+                  ? c.slurPast
+                  : c.slurUpcoming;
+              ctx.lineWidth = 1.1;
+
+              ctx.beginPath();
+              ctx.moveTo(fromX + 6, ny - 8);
+              ctx.quadraticCurveTo(fromX + span * 0.25, arcY - 5, midX - 5, arcY - 3);
+              ctx.stroke();
+
+              ctx.beginPath();
+              ctx.moveTo(midX + 5, arcY - 3);
+              ctx.quadraticCurveTo(fromX + span * 0.75, arcY - 5, nx - 6, ny - 8);
+              ctx.stroke();
+
+              ctx.font = `600 9px ${monoFont}`;
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillStyle = isRinging
+                ? c.accent
+                : isPast
+                  ? c.slurPast
+                  : c.slurUpcoming;
+              ctx.fillText(n.legato === "hammer" ? "h" : "p", midX, arcY - 3);
+            }
+          }
+
+          if (n.slideOut && !n.isDead) {
+            ctx.strokeStyle = isRinging
+              ? c.accent
+              : isPast
+                ? c.slurPast
+                : c.slurUpcoming;
+            ctx.lineWidth = 1.25;
+            ctx.beginPath();
+            if (n.slideOut === "up") {
+              ctx.moveTo(nx + 10, ny + 3.5);
+              ctx.lineTo(nx + 18, ny - 3.5);
+            } else {
+              ctx.moveTo(nx + 10, ny - 3.5);
+              ctx.lineTo(nx + 18, ny + 3.5);
+            }
+            ctx.stroke();
+          }
+        }
+
+        // 7. Playhead on Active Row
+        if (isActiveRow && playheadX >= laneLeft - 1 && playheadX <= laneRight + 2) {
+          ctx.save();
+          ctx.shadowColor = c.accentGlow;
+          ctx.shadowBlur = 9;
+          ctx.strokeStyle = c.accent;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(playheadX, rowY + 4);
+          ctx.lineTo(playheadX, rowY + ROW_HEIGHT - 4);
+          ctx.stroke();
+
+          ctx.fillStyle = c.accent;
+          ctx.beginPath();
+          ctx.moveTo(playheadX - 5, rowY + 1);
+          ctx.lineTo(playheadX + 5, rowY + 1);
+          ctx.lineTo(playheadX, rowY + 7.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // 8. Pass B: Fret Numbers & Active Attack Pills
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        for (let i = 0; i < rowNotes.length; i++) {
+          const n = rowNotes[i];
+          const nx = beatToX(n.startBeat);
+          const ny = stringTop + n.stringIndex * stringSpacing;
+
+          const attackWindow = Math.min(Math.max(n.durationBeats * 0.6, 0.16), 0.34);
+          const isHit =
+            playheadBeat >= n.startBeat - 0.03 &&
+            playheadBeat <= n.startBeat + attackWindow;
+          const isRinging =
+            playheadBeat >= n.startBeat - 0.02 &&
+            playheadBeat <= n.startBeat + n.durationBeats;
+          const isPast = playheadBeat > n.startBeat + n.durationBeats;
+
+          const label = n.isDead ? "×" : String(n.fret);
+          const isTwoDigit = label.length >= 2;
+          const pillW = isTwoDigit ? 23 : 19;
+          const pillH = 21;
+
+          if (isHit && !n.isTiedContinuation) {
+            ctx.save();
+            ctx.shadowColor = c.accentGlow;
+            ctx.shadowBlur = 9;
+            ctx.fillStyle = c.accent;
+            drawRoundedRect(
+              ctx,
+              nx - pillW / 2,
+              ny - pillH / 2,
+              pillW,
+              pillH,
+              3
+            );
+            ctx.fill();
+            ctx.restore();
+
+            ctx.font = `700 13px ${monoFont}`;
+            ctx.fillStyle = c.bg;
+            ctx.fillText(label, nx, ny + 0.5);
+          } else {
+            ctx.fillStyle = isActiveRow ? c.rowActiveBg : c.rowBg;
+            ctx.fillRect(nx - pillW / 2 + 1, ny - 8, pillW - 2, 16);
+
+            ctx.font = `${n.isDead ? "700" : "600"} 13px ${monoFont}`;
+            if (n.isTiedContinuation) {
+              ctx.fillStyle = isRinging ? c.noteRinging : c.noteTied;
+            } else if (isRinging) {
+              ctx.fillStyle = c.noteRinging;
+            } else if (isPast) {
+              ctx.fillStyle = c.notePast;
+            } else {
+              ctx.fillStyle = c.noteUpcoming;
+            }
+            ctx.fillText(label, nx, ny + 0.5);
+          }
+
+          if (n.hasBend && !n.isDead) {
+            ctx.font = `600 8px ${monoFont}`;
+            ctx.textAlign = "left";
+            ctx.fillStyle = isHit
+              ? c.accent
+              : isPast
+                ? c.slurPast
+                : c.slurUpcoming;
+            ctx.fillText("b1", nx + pillW / 2 + 1, ny - 6);
+            ctx.textAlign = "center";
+          }
+        }
+      }
+
+      ctx.restore();
+      rafId = requestAnimationFrame(render);
+    };
+
+    rafId = requestAnimationFrame(render);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    song,
+    track,
+    engine,
+    isPlaying,
+    rows,
+    measuresPerRow,
+    canvasDims,
+    theme,
+    onPlayheadUpdate,
+    measureHasNotes,
+  ]);
+
+  const pointerToBeat = (clientX: number, clientY: number): number | null => {
+    const outerEl = outerRef.current;
+    if (!outerEl || rows.length === 0) return null;
+
+    const outerRect = outerEl.getBoundingClientRect();
+    const localX = clientX - outerRect.left;
+    const worldY = clientY - outerRect.top;
+    if (localX < GUTTER_WIDTH) return null;
+
+    const rawRowIdx = Math.floor((worldY - TOP_CANVAS_PAD) / ROW_STRIDE);
+    const rowIdx = Math.max(0, Math.min(rows.length - 1, rawRowIdx));
+    const row = rows[rowIdx];
+
+    const laneRight = Math.max(GUTTER_WIDTH + 200, canvasDims.width - RIGHT_PADDING);
+    const laneWidth = laneRight - GUTTER_WIDTH;
+    const ratio = Math.max(0, Math.min(1, (localX - GUTTER_WIDTH) / laneWidth));
+
+    const rowSpanBeats =
+      row.measures.length < measuresPerRow
+        ? Math.max(row.totalBeats, measuresPerRow * 4)
+        : row.totalBeats;
+
+    const beat = row.startBeat + ratio * rowSpanBeats;
+    return Math.max(row.startBeat, Math.min(row.endBeat, beat));
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const beat = pointerToBeat(e.clientX, e.clientY);
+    if (beat === null) return;
+    isDraggingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    onSeek(beat);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isDraggingRef.current) return;
+    const beat = pointerToBeat(e.clientX, e.clientY);
+    if (beat !== null) {
+      onSeek(beat);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!isDraggingRef.current) return;
+    isDraggingRef.current = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <div
+      ref={outerRef}
+      className="relative w-full bg-ink-0 select-none"
+      style={{ height: totalContentHeight }}
+    >
+      <canvas
+        ref={canvasRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        className="sticky top-0 left-0 block w-full cursor-pointer touch-pan-y"
+        style={{ height: canvasDims.height }}
+      />
+    </div>
+  );
+};
