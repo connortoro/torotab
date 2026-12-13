@@ -28,16 +28,10 @@ function formatDuration(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
-function formatTuningShort(tuningNames: string[]): string {
-  const joined = tuningNames.join(" ");
-  if (joined === "E B G D A E") return "E Standard";
-  if (joined === "E♭ B♭ G♭ D♭ A♭ E♭") return "E♭ Standard";
-  if (joined === "E B G D A D") return "Drop D";
-  if (joined === "D A F C G D") return "D Standard";
-  return [...tuningNames].reverse().join(" ");
-}
-
-const BrandGlyph: React.FC<{ accent: string }> = ({ accent }) => (
+const BrandGlyph: React.FC<{ accent: string; accent2: string }> = ({
+  accent,
+  accent2,
+}) => (
   <svg
     width="20"
     height="16"
@@ -45,11 +39,12 @@ const BrandGlyph: React.FC<{ accent: string }> = ({ accent }) => (
     aria-label="torotab"
     className="block text-fg-2"
   >
-    <g fill="currentColor" opacity="0.65">
+    <g fill="currentColor" opacity="0.55">
       {[2, 5, 8, 11, 14, 17].map((y) => (
         <rect key={y} x="0" y={y} width="24" height="1" />
       ))}
     </g>
+    <rect x="6" y="12" width="4.5" height="4.5" rx="1.25" fill={accent2} />
     <rect x="14" y="6" width="5" height="5" rx="1.5" fill={accent} />
   </svg>
 );
@@ -108,9 +103,16 @@ interface ToggleProps {
   on: boolean;
   onClick: () => void;
   title?: string;
+  tone?: "primary" | "secondary";
 }
 
-const Toggle: React.FC<ToggleProps> = ({ label, on, onClick, title }) => (
+const Toggle: React.FC<ToggleProps> = ({
+  label,
+  on,
+  onClick,
+  title,
+  tone = "primary",
+}) => (
   <button
     type="button"
     aria-pressed={on}
@@ -124,7 +126,11 @@ const Toggle: React.FC<ToggleProps> = ({ label, on, onClick, title }) => (
   >
     <span
       className={`h-1.5 w-1.5 rounded-full transition-colors duration-150 ${
-        on ? "bg-amber" : "bg-fg-3"
+        on
+          ? tone === "secondary"
+            ? "bg-accent-2"
+            : "bg-amber"
+          : "bg-fg-3"
       }`}
     />
     {label}
@@ -397,7 +403,11 @@ export const TabPlayerApp: React.FC = () => {
     totalSec > 0 ? Math.max(0, Math.min(1, currentSec / totalSec)) : 0;
 
   return (
-    <div className="min-h-screen w-full bg-ink-0 text-fg-0">
+    <div className="paper-backdrop min-h-screen w-full text-fg-0">
+      {/* Paper-tooth grain layers: base texture + subtle viewport overlay */}
+      <div aria-hidden="true" className="paper-bg-tooth" />
+      <div aria-hidden="true" className="paper-grain-overlay" />
+
       <input
         ref={fileInputRef}
         type="file"
@@ -411,7 +421,7 @@ export const TabPlayerApp: React.FC = () => {
       />
 
       {/* Naturally scrolling page content (header + centered title scroll away as you read) */}
-      <div className="mx-auto w-full max-w-[1280px] px-4 pt-6 pb-32 sm:px-8 sm:pt-8 lg:px-12">
+      <div className="relative z-10 mx-auto w-full max-w-[1280px] px-4 pt-6 pb-32 sm:px-8 sm:pt-8 lg:px-12">
         {/* TOP NAV (scrolls away cleanly): Logo on left, tactile Upload Tab button on right */}
         <header className="flex items-center justify-between gap-4">
           <a
@@ -422,34 +432,32 @@ export const TabPlayerApp: React.FC = () => {
             }}
             className="group flex items-center gap-2.5 rounded-lg py-1 pr-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
           >
-            <div className="grid h-9 w-9 place-items-center rounded-lg bg-ink-1 ring-1 ring-inset ring-line transition-colors duration-150 group-hover:ring-line-2">
-              <BrandGlyph accent={theme.css.accent} />
+            <div className="paper-card grid h-9 w-9 place-items-center rounded-lg bg-ink-1 ring-1 ring-inset ring-line transition-colors duration-150 group-hover:ring-line-2">
+              <BrandGlyph
+                accent={theme.css.accent}
+                accent2={theme.css.accent2}
+              />
             </div>
             <span className="font-mono text-[14px] font-semibold tracking-tight text-fg-0">
               torotab
             </span>
           </a>
 
-          {/* Tactile dark-glass Upload Tab CTA */}
+          {/* Tactile Upload Tab CTA */}
           <button
             type="button"
             onClick={openPicker}
             title="Upload a tab — or drop a file anywhere"
-            className="group relative flex items-center gap-3 rounded-xl border border-line-2 bg-ink-1 px-4 py-2.5 text-left transition-all duration-150 hover:border-amber/60 hover:bg-ink-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+            className="paper-card group relative flex items-center gap-2.5 rounded-xl border border-line-2 bg-ink-1/90 px-3 py-2 text-left transition-all duration-150 hover:border-amber/50 hover:bg-ink-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
           >
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-amber/15 text-amber ring-1 ring-inset ring-amber/25 transition-colors duration-150 group-hover:bg-amber group-hover:text-ink-0">
-              <Upload className="h-4 w-4" strokeWidth={2} />
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-fg-0/[0.06] text-fg-1 ring-1 ring-inset ring-line-2/70 transition-colors duration-150 group-hover:bg-amber group-hover:text-ink-0 group-hover:ring-transparent">
+              <Upload className="h-3.5 w-3.5" strokeWidth={2} />
             </span>
-            <span className="flex flex-col">
-              <span className="flex items-center gap-2 text-[13px] font-medium leading-4 text-fg-0">
-                {isDraggingFile ? "Release to load" : "Upload tab"}
-                <kbd className="hidden rounded bg-fg-0/[0.08] px-1.5 py-0.5 font-mono text-[10px] leading-none text-fg-2 sm:inline">
-                  {isMac ? "⌘O" : "Ctrl O"}
-                </kbd>
-              </span>
-              <span className="mt-0.5 hidden text-[11px] leading-4 text-fg-2 sm:block">
-                Drop .gp, .xml, or .txt anywhere
-              </span>
+            <span className="flex items-center gap-2 text-[13px] font-medium leading-4 text-fg-0">
+              {isDraggingFile ? "Release to load" : "Upload tab"}
+              <kbd className="hidden rounded bg-fg-0/[0.08] px-1.5 py-0.5 font-mono text-[10px] leading-none text-fg-2 sm:inline">
+                {isMac ? "⌘O" : "Ctrl O"}
+              </kbd>
             </span>
           </button>
         </header>
@@ -464,26 +472,7 @@ export const TabPlayerApp: React.FC = () => {
             {song ? song.title : "No tab loaded"}
           </h1>
           {song && (
-            <>
-              <p className="mt-2 text-[15px] text-fg-1">{song.artist}</p>
-              {activeTrack && (
-                <div className="mt-2 flex items-center justify-center gap-2 text-[13px] text-fg-2">
-                  {!activeTrack.isPercussion && (
-                    <span>{formatTuningShort(activeTrack.tuningNames)}</span>
-                  )}
-                  {activeTrack.capo > 0 && (
-                    <>
-                      <span className="text-fg-3">·</span>
-                      <span>Capo {activeTrack.capo}</span>
-                    </>
-                  )}
-                  <span className="text-fg-3">·</span>
-                  <span>{song.sourceFormat}</span>
-                  <span className="text-fg-3">·</span>
-                  <span>{song.measures.length} bars</span>
-                </div>
-              )}
-            </>
+            <p className="mt-2 text-[15px] text-fg-1">{song.artist}</p>
           )}
         </div>
 
@@ -516,7 +505,7 @@ export const TabPlayerApp: React.FC = () => {
         ) : song && activeTrack ? (
           <div className="flex flex-col gap-6">
             {showFretboard && (
-              <section className="h-[148px] overflow-hidden rounded-xl border border-line bg-ink-1 sm:h-[164px]">
+              <section className="paper-card h-[148px] overflow-hidden rounded-xl border border-line bg-ink-1 sm:h-[164px]">
                 <FretboardView
                   song={song}
                   track={activeTrack}
@@ -526,7 +515,7 @@ export const TabPlayerApp: React.FC = () => {
               </section>
             )}
 
-            <section className="overflow-hidden rounded-xl border border-line bg-ink-0">
+            <section>
               <TabSheet
                 song={song}
                 track={activeTrack}
@@ -576,10 +565,10 @@ export const TabPlayerApp: React.FC = () => {
           ===================================================================== */}
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-4 sm:px-8 sm:pb-5 lg:px-12">
         <footer
-          className={`pointer-events-auto mx-auto w-full max-w-[1280px] rounded-xl border bg-ink-1/95 px-3 py-3 shadow-[0_12px_40px_rgba(0,0,0,0.65)] backdrop-blur-md transition-[border-color,box-shadow] duration-150 sm:px-4 ${
+          className={`paper-card pointer-events-auto mx-auto w-full max-w-[1280px] rounded-xl border bg-ink-1/92 px-3 py-3 shadow-[0_14px_44px_rgba(0,0,0,0.68)] backdrop-blur-md transition-[border-color,box-shadow] duration-150 sm:px-4 ${
             isDraggingFile
               ? "border-amber/60 ring-4 ring-amber/10"
-              : "border-line"
+              : "border-line-2/75"
           }`}
         >
           <div className="flex flex-wrap items-center gap-x-1 gap-y-2.5">
@@ -704,7 +693,7 @@ export const TabPlayerApp: React.FC = () => {
                 </span>
                 <span className="text-[11px] text-fg-2">BPM</span>
                 {tempoScale !== 1 && (
-                  <span className="ml-1 font-mono text-[11px] text-amber">
+                  <span className="ml-1 font-mono text-[11px] text-accent-2">
                     {Math.round(tempoScale * 100)}%
                   </span>
                 )}
@@ -738,18 +727,26 @@ export const TabPlayerApp: React.FC = () => {
               </div>
             )}
 
-            {/* Theme Dropdown (with colored dot indicator) */}
+            {/* Theme Dropdown (with dual-tone palette swatch) */}
             <div className="relative flex items-center">
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute left-2.5 h-2 w-2 rounded-full"
-                style={{ backgroundColor: theme.swatch }}
-              />
+                className="pointer-events-none absolute left-2 flex items-center -space-x-1"
+              >
+                <span
+                  className="h-2.5 w-2.5 rounded-full ring-1 ring-ink-1"
+                  style={{ backgroundColor: theme.swatch }}
+                />
+                <span
+                  className="h-2.5 w-2.5 rounded-full ring-1 ring-ink-1"
+                  style={{ backgroundColor: theme.swatch2 }}
+                />
+              </span>
               <select
                 aria-label="Select color theme"
                 value={themeId}
                 onChange={(e) => setThemeId(e.target.value as ThemeId)}
-                className="h-8 appearance-none rounded-md bg-transparent pl-6 pr-7 text-[13px] text-fg-0 hover:bg-fg-0/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 cursor-pointer"
+                className="h-8 appearance-none rounded-md bg-transparent pl-8 pr-7 text-[13px] text-fg-0 hover:bg-fg-0/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 cursor-pointer"
               >
                 {THEME_ORDER.map((id) => (
                   <option
@@ -769,12 +766,14 @@ export const TabPlayerApp: React.FC = () => {
               on={metronome}
               onClick={toggleMetronome}
               title="Toggle Metronome"
+              tone="primary"
             />
             <Toggle
               label="Neck"
               on={showFretboard}
               onClick={() => setShowFretboard((v) => !v)}
               title={showFretboard ? "Hide Fretboard" : "Show Fretboard"}
+              tone="secondary"
             />
           </div>
         </footer>

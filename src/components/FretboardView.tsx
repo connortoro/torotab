@@ -29,7 +29,16 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const woodImgRef = useRef<HTMLImageElement | null>(null);
   const [size, setSize] = useState({ width: 1000, height: 175 });
+
+  useEffect(() => {
+    const img = new Image();
+    img.src = "/textures/fretboard-grain.png";
+    img.onload = () => {
+      woodImgRef.current = img;
+    };
+  }, []);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -103,17 +112,42 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         .getPropertyValue("--font-sans")
         .trim() || "ui-sans-serif, system-ui, sans-serif";
 
+    let woodPattern: CanvasPattern | null = null;
+
     const render = () => {
       const playheadBeat = engine.getCurrentBeat();
 
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      // 1. Fretboard background
+      // 1. Fretboard background + tactile woodgrain & subtle radiused edge shading
       ctx.fillStyle = c.neckBg;
       ctx.fillRect(0, 0, size.width, boardHeight);
 
       ctx.fillStyle = c.neckBoardBg;
+      ctx.fillRect(nutX, 4, boardRight - nutX, boardHeight - 8);
+
+      const woodImg = woodImgRef.current;
+      if (!woodPattern && woodImg && woodImg.complete && woodImg.naturalWidth > 0) {
+        woodPattern = ctx.createPattern(woodImg, "repeat");
+      }
+      if (woodPattern) {
+        ctx.save();
+        ctx.globalCompositeOperation = "soft-light";
+        ctx.globalAlpha = 0.15;
+        ctx.fillStyle = woodPattern;
+        ctx.fillRect(nutX, 4, boardRight - nutX, boardHeight - 8);
+        ctx.restore();
+      }
+
+      // Subtle vertical curvature sheen (darkened edges, gentle center lift)
+      const boardGrad = ctx.createLinearGradient(0, 4, 0, boardHeight - 4);
+      boardGrad.addColorStop(0, "rgba(0, 0, 0, 0.22)");
+      boardGrad.addColorStop(0.22, "rgba(255, 255, 255, 0.025)");
+      boardGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.04)");
+      boardGrad.addColorStop(0.78, "rgba(255, 255, 255, 0.015)");
+      boardGrad.addColorStop(1, "rgba(0, 0, 0, 0.26)");
+      ctx.fillStyle = boardGrad;
       ctx.fillRect(nutX, 4, boardRight - nutX, boardHeight - 8);
 
       // 2. Fret inlays

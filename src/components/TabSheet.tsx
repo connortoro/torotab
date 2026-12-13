@@ -215,8 +215,7 @@ export const TabSheet: React.FC<TabSheetProps> = ({
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      ctx.fillStyle = c.bg;
-      ctx.fillRect(0, 0, canvasDims.width, canvasDims.height);
+      ctx.clearRect(0, 0, canvasDims.width, canvasDims.height);
 
       const firstVisible = Math.max(
         0,
@@ -343,10 +342,15 @@ export const TabSheet: React.FC<TabSheetProps> = ({
             ctx.stroke();
           }
 
-          ctx.font = `500 10px ${monoFont}`;
+          const isCurrentMeasure =
+            isActiveRow &&
+            playheadBeat >= m.startBeat - 0.001 &&
+            playheadBeat < m.startBeat + m.durationBeats;
+
+          ctx.font = `${isCurrentMeasure ? "600" : "500"} 10px ${monoFont}`;
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
-          ctx.fillStyle = c.barNum;
+          ctx.fillStyle = isCurrentMeasure ? c.accent2 : c.barNum;
           ctx.fillText(String(m.number), mx + 6, rowY + 13);
 
           if (m.section) {
@@ -384,7 +388,7 @@ export const TabSheet: React.FC<TabSheetProps> = ({
           if (ch.beat >= row.endBeat - 0.01) break;
 
           const cx = Math.round(beatToX(ch.beat));
-          ctx.fillStyle = isPastRow ? c.chordPastBar : c.accent;
+          ctx.fillStyle = isPastRow ? c.chordPastBar : c.chordBar;
           ctx.fillRect(cx - 1, rowY + 17, 2, 14);
 
           ctx.font = `600 12px ${sansFont}`;
@@ -433,9 +437,9 @@ export const TabSheet: React.FC<TabSheetProps> = ({
               const splitX = Math.max(tailStart, Math.min(tailEnd, playheadX));
               if (splitX > tailStart) {
                 ctx.save();
-                ctx.shadowColor = c.accentGlow;
-                ctx.shadowBlur = 6;
-                ctx.fillStyle = c.accent;
+                ctx.shadowColor = c.accent2Glow;
+                ctx.shadowBlur = 5;
+                ctx.fillStyle = c.accent2;
                 ctx.fillRect(tailStart, ny - 1.5, splitX - tailStart, 3);
                 ctx.restore();
               }
@@ -444,7 +448,7 @@ export const TabSheet: React.FC<TabSheetProps> = ({
                 ctx.fillRect(splitX, ny - 1.25, tailEnd - splitX, 2.5);
               }
               ctx.fillStyle =
-                playheadX >= tailEnd - 2 ? c.accent : c.sustainUpcoming;
+                playheadX >= tailEnd - 2 ? c.accent2 : c.sustainUpcoming;
               ctx.fillRect(tailEnd, ny - 3.5, 1.5, 7);
             } else {
               ctx.fillStyle = isPast ? c.sustainPast : c.sustainUpcoming;
@@ -681,7 +685,7 @@ export const TabSheet: React.FC<TabSheetProps> = ({
   return (
     <div
       ref={outerRef}
-      className="relative w-full bg-ink-0 select-none"
+      className="relative w-full select-none"
       style={{ height: totalContentHeight }}
     >
       <canvas

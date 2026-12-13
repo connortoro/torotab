@@ -1,18 +1,25 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ink-0: #0a0a0a;
-  --color-ink-1: #111111;
-  --color-ink-2: #1a1a1a;
-  --color-line: #262626;
-  --color-line-2: #3a3a3a;
-  --color-fg-0: #fafafa;
-  --color-fg-1: #d4d4d4;
-  --color-fg-2: #a3a3a3;
-  --color-fg-3: #5c5c5c;
-  --color-amber: #3fb950;
-  --color-amber-hi: #56d364;
-  --color-alert: #f85149;
+  --color-ink-0: #0c100e;
+  --color-ink-1: #131916;
+  --color-ink-2: #1b231f;
+  --color-line: #26312b;
+  --color-line-2: #394840;
+  --color-fg-0: #f4f1ea;
+  --color-fg-1: #d5d1c8;
+  --color-fg-2: #9fa399;
+  --color-fg-3: #5c655e;
+  --color-amber: #4cc372;
+  --color-amber-hi: #6bd88d;
+  --color-accent-2: #e0a458;
+  --color-accent-2-hi: #efc07e;
+  --color-alert: #f2635c;
+}
+
+:root {
+  --theme-glow-1: rgba(76, 195, 114, 0.08);
+  --theme-glow-2: rgba(224, 164, 88, 0.07);
 }
 
 @theme inline {
@@ -24,13 +31,62 @@
   box-sizing: border-box;
 }
 
-html,
-body {
-  height: 100%;
+html {
+  min-height: 100%;
   margin: 0;
   padding: 0;
+  color-scheme: dark;
   background-color: var(--color-ink-0);
   color: var(--color-fg-0);
+  overscroll-behavior-y: none;
+}
+
+body {
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: transparent;
+  color: var(--color-fg-0);
+  overscroll-behavior-y: none;
+}
+
+/* Matte dyed paper surface — uniform across full page */
+.paper-backdrop {
+  position: relative;
+  background-color: transparent;
+}
+
+/* Tactile seamless paper grain across the viewport */
+.paper-grain-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  background-image: url("/textures/paper-grain.png");
+  background-repeat: repeat;
+  background-size: 320px 320px;
+  opacity: 0.14;
+  mix-blend-mode: soft-light;
+}
+
+/* Paper-tooth grain on the page background */
+.paper-bg-tooth {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: url("/textures/paper-grain.png");
+  background-repeat: repeat;
+  background-size: 384px 384px;
+  opacity: 0.12;
+  mix-blend-mode: overlay;
+}
+
+/* Tactile matte cardstock surface for containers & dock */
+.paper-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.03),
+    0 1px 2px rgba(0, 0, 0, 0.24);
 }
 
 /* Clean rounded range slider with accent fill */
