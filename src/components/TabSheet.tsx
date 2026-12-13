@@ -2,7 +2,14 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { TabPlaybackEngine } from "@/lib/audio/playbackEngine";
-import { TabMeasure, TabSong, TabTrack } from "@/lib/tab/types";
+import {
+  SheetRowLayout,
+  buildSheetLayout,
+  getMeasureFontScale,
+  rowBeatToX,
+  rowXToBeat,
+} from "@/lib/tab/layout";
+import { TabSong, TabTrack } from "@/lib/tab/types";
 import { TabTheme } from "@/lib/theme";
 
 interface TabSheetProps {
@@ -14,14 +21,6 @@ interface TabSheetProps {
   theme: TabTheme;
   onSeek: (beat: number) => void;
   onPlayheadUpdate?: (beat: number, measureIndex: number) => void;
-}
-
-interface SheetRow {
-  rowIndex: number;
-  measures: TabMeasure[];
-  startBeat: number;
-  endBeat: number;
-  totalBeats: number;
 }
 
 const GUTTER_WIDTH = 64;
@@ -81,24 +80,14 @@ export const TabSheet: React.FC<TabSheetProps> = ({
 
   const [canvasDims, setCanvasDims] = useState({ width: 1000, height: 700 });
 
-  const rows: SheetRow[] = useMemo(() => {
-    const perRow = Math.max(1, measuresPerRow);
-    const out: SheetRow[] = [];
-    for (let i = 0; i < song.measures.length; i += perRow) {
-      const slice = song.measures.slice(i, i + perRow);
-      const startBeat = slice[0].startBeat;
-      const last = slice[slice.length - 1];
-      const endBeat = last.startBeat + last.durationBeats;
-      out.push({
-        rowIndex: out.length,
-        measures: slice,
-        startBeat,
-        endBeat,
-        totalBeats: Math.max(1, endBeat - startBeat),
-      });
-    }
-    return out;
-  }, [song.measures, measuresPerRow]);
+  const laneLeft = GUTTER_WIDTH;
+  const laneRight = Math.max(laneLeft + 200, canvasDims.width - RIGHT_PADDING);
+  const laneWidth = laneRight - laneLeft;
+
+  const rows: SheetRowLayout[] = useMemo(
+    () => buildSheetLayout(song, track, laneLeft, laneWidth, measuresPerRow),
+    [song, track, laneLeft, laneWidth, measuresPerRow]
+  );
 
   const totalContentHeight =
     TOP_CANVAS_PAD +
@@ -124,10 +113,12 @@ export const TabSheet: React.FC<TabSheetProps> = ({
     if (!el) return;
 
     const update = () => {
-      const w = el.clientWidth;
-      const h = Math.min(totalContentHeight, window.innerHeight);
+      const w = Math.floor(el.clientWidth);
+      const h = Math.floor(Math.min(totalContentHeight, window.innerHeight));
       if (w > 0 && h > 0) {
-        setCanvasDims({ width: Math.floor(w), height: Math.floor(h) });
+        setCanvasDims((prev) =>
+          prev.width === w && prev.height === h ? prev : { width: w, height: h }
+        );
       }
     };
 
@@ -155,9 +146,6 @@ export const TabSheet: React.FC<TabSheetProps> = ({
     canvas.height = Math.floor(canvasDims.height * dpr);
 
     const numStrings = Math.max(4, track.tuningMidi.length);
-    const laneLeft = GUTTER_WIDTH;
-    const laneRight = Math.max(laneLeft + 200, canvasDims.width - RIGHT_PADDING);
-    const laneWidth = laneRight - laneLeft;
 
     const monoFont =
       getComputedStyle(document.documentElement)
@@ -261,13 +249,7 @@ export const TabSheet: React.FC<TabSheetProps> = ({
         const stringSpacing =
           (stringBottom - stringTop) / Math.max(1, numStrings - 1);
 
-        const rowSpanBeats =
-          row.measures.length < measuresPerRow
-            ? Math.max(row.totalBeats, measuresPerRow * 4)
-            : row.totalBeats;
-
-        const beatToX = (b: number) =>
-          laneLeft + ((b - row.startBeat) / rowSpanBeats) * laneWidth;
+        const beatToX = (b: number) => rowBeatToX(row, b);
 
         // 1. Left Tuning Gutter
         ctx.fillStyle = isActiveRow ? c.gutterActiveBg : c.gutterBg;
@@ -314,7 +296,7 @@ export const TabSheet: React.FC<TabSheetProps> = ({
         // 2. String Lines
         ctx.strokeStyle = isActiveRow ? c.stringLineActive : c.stringLine;
         ctx.lineWidth = 1;
-        const rowEndX = beatToX(row.endBeat);
+        const rowEndX = row.endX;
         for (let s = 0; s < numStrings; s++) {
           const sy = Math.round(stringTop + s * stringSpacing) + 0.5;
           ctx.beginPath();
@@ -325,9 +307,10 @@ export const TabSheet: React.FC<TabSheetProps> = ({
 
         // 3. Measure Barlines, Bar Numbers, Beat Ticks, Sections, REST
         for (let mIdx = 0; mIdx < row.measures.length; mIdx++) {
-          const m = row.measures[mIdx];
-          const mx = beatToX(m.startBeat);
-          const mEndX = beatToX(m.startBeat + m.durationBeats);
+          const ml = row.measures[mIdx];
+          const m = ml.measure;
+          const mx = ml.xStart;
+          const mEndX = ml.xEnd;
 
           ctx.strokeStyle = c.barline;
           ctx.lineWidth = 1;
@@ -425,9 +408,12 @@ export const TabSheet: React.FC<TabSheetProps> = ({
             playheadBeat <= n.startBeat + n.durationBeats;
           const isPast = playheadBeat > n.startBeat + n.durationBeats;
 
-          if (!n.isDead && n.durationBeats >= 0.35 && endX - nx > 18) {
-            const tailStart = nx + 11;
-            const tailEnd = Math.max(tailStart + 3, endX - 5);
+          const fontScale = getMeasureFontScale(row, n.measureIndex);
+          const noteHalfW = ((!n.isDead && n.fret >= 10) ? 11.5 : 9.5) * fontScale;
+
+          if (!n.isDead && n.durationBeats >= 0.35 && endX - nx > noteHalfW + 8) {
+            const tailStart = nx + noteHalfW + 1;
+            const tailEnd = Math.max(tailStart + 3, endX - 6);
 
             if (isRinging && isActiveRow) {
               const splitX = Math.max(tailStart, Math.min(tailEnd, playheadX));
@@ -460,9 +446,11 @@ export const TabSheet: React.FC<TabSheetProps> = ({
           ) {
             const fromX = beatToX(n.legatoFromBeat);
             const span = nx - fromX;
-            if (span > 10 && span < 220) {
+            if (span > 12 && span < 360) {
               const midX = (fromX + nx) / 2;
               const arcY = ny - 10;
+              const endInset = Math.min(6, span * 0.22);
+              const labelGap = Math.min(5, span * 0.18);
 
               ctx.strokeStyle = isRinging
                 ? c.accent
@@ -472,13 +460,23 @@ export const TabSheet: React.FC<TabSheetProps> = ({
               ctx.lineWidth = 1.1;
 
               ctx.beginPath();
-              ctx.moveTo(fromX + 6, ny - 8);
-              ctx.quadraticCurveTo(fromX + span * 0.25, arcY - 5, midX - 5, arcY - 3);
+              ctx.moveTo(fromX + endInset, ny - 8);
+              ctx.quadraticCurveTo(
+                fromX + span * 0.25,
+                arcY - 5,
+                midX - labelGap,
+                arcY - 3
+              );
               ctx.stroke();
 
               ctx.beginPath();
-              ctx.moveTo(midX + 5, arcY - 3);
-              ctx.quadraticCurveTo(fromX + span * 0.75, arcY - 5, nx - 6, ny - 8);
+              ctx.moveTo(midX + labelGap, arcY - 3);
+              ctx.quadraticCurveTo(
+                fromX + span * 0.75,
+                arcY - 5,
+                nx - endInset,
+                ny - 8
+              );
               ctx.stroke();
 
               ctx.font = `600 9px ${monoFont}`;
@@ -552,10 +550,12 @@ export const TabSheet: React.FC<TabSheetProps> = ({
             playheadBeat <= n.startBeat + n.durationBeats;
           const isPast = playheadBeat > n.startBeat + n.durationBeats;
 
+          const fontScale = getMeasureFontScale(row, n.measureIndex);
+          const fontSize = Math.round(13 * fontScale * 2) / 2;
           const label = n.isDead ? "×" : String(n.fret);
           const isTwoDigit = label.length >= 2;
-          const pillW = isTwoDigit ? 23 : 19;
-          const pillH = 21;
+          const pillW = (isTwoDigit ? 23 : 19) * fontScale;
+          const pillH = Math.max(15, 21 * fontScale);
 
           if (isHit && !n.isTiedContinuation) {
             ctx.save();
@@ -573,14 +573,14 @@ export const TabSheet: React.FC<TabSheetProps> = ({
             ctx.fill();
             ctx.restore();
 
-            ctx.font = `700 13px ${monoFont}`;
+            ctx.font = `700 ${fontSize}px ${monoFont}`;
             ctx.fillStyle = c.bg;
             ctx.fillText(label, nx, ny + 0.5);
           } else {
             ctx.fillStyle = isActiveRow ? c.rowActiveBg : c.rowBg;
             ctx.fillRect(nx - pillW / 2 + 1, ny - 8, pillW - 2, 16);
 
-            ctx.font = `${n.isDead ? "700" : "600"} 13px ${monoFont}`;
+            ctx.font = `${n.isDead ? "700" : "600"} ${fontSize}px ${monoFont}`;
             if (n.isTiedContinuation) {
               ctx.fillStyle = isRinging ? c.noteRinging : c.noteTied;
             } else if (isRinging) {
@@ -619,7 +619,8 @@ export const TabSheet: React.FC<TabSheetProps> = ({
     engine,
     isPlaying,
     rows,
-    measuresPerRow,
+    laneLeft,
+    laneRight,
     canvasDims,
     theme,
     onPlayheadUpdate,
@@ -639,16 +640,7 @@ export const TabSheet: React.FC<TabSheetProps> = ({
     const rowIdx = Math.max(0, Math.min(rows.length - 1, rawRowIdx));
     const row = rows[rowIdx];
 
-    const laneRight = Math.max(GUTTER_WIDTH + 200, canvasDims.width - RIGHT_PADDING);
-    const laneWidth = laneRight - GUTTER_WIDTH;
-    const ratio = Math.max(0, Math.min(1, (localX - GUTTER_WIDTH) / laneWidth));
-
-    const rowSpanBeats =
-      row.measures.length < measuresPerRow
-        ? Math.max(row.totalBeats, measuresPerRow * 4)
-        : row.totalBeats;
-
-    const beat = row.startBeat + ratio * rowSpanBeats;
+    const beat = rowXToBeat(row, localX);
     return Math.max(row.startBeat, Math.min(row.endBeat, beat));
   };
 
