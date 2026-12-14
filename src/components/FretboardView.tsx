@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { FlipHorizontal2 } from "lucide-react";
 import { TabPlaybackEngine } from "@/lib/audio/playbackEngine";
 import { TabSong, TabTrack } from "@/lib/tab/types";
 import { TabTheme } from "@/lib/theme";
@@ -10,6 +11,8 @@ interface FretboardViewProps {
   track: TabTrack;
   engine: TabPlaybackEngine;
   theme: TabTheme;
+  leftHanded?: boolean;
+  onToggleLeftHanded?: () => void;
 }
 
 const GUTTER_WIDTH = 64;
@@ -26,6 +29,8 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
   track,
   engine,
   theme,
+  leftHanded = false,
+  onToggleLeftHanded,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -79,9 +84,19 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
     const stringSpacing =
       (stringBottom - stringTop) / Math.max(1, numStrings - 1);
 
-    const nutX = GUTTER_WIDTH + 18;
-    const boardRight = size.width - 14;
-    const boardSpan = Math.max(200, boardRight - nutX);
+    const gutterLeft = leftHanded ? size.width - GUTTER_WIDTH : 0;
+    const gutterBorderX = leftHanded ? gutterLeft + 0.5 : GUTTER_WIDTH - 0.5;
+    const gutterCenterX = gutterLeft + GUTTER_WIDTH / 2;
+    const stringGutterEdge = leftHanded ? gutterLeft : GUTTER_WIDTH;
+
+    const nutX = leftHanded
+      ? size.width - GUTTER_WIDTH - 18
+      : GUTTER_WIDTH + 18;
+    const bridgeX = leftHanded ? 14 : size.width - 14;
+    const boardLeft = Math.min(nutX, bridgeX);
+    const boardRight = Math.max(nutX, bridgeX);
+    const boardSpan = Math.max(200, boardRight - boardLeft);
+    const fretDir = leftHanded ? -1 : 1;
 
     const fretXs: number[] = [nutX];
     let weightSum = 0;
@@ -93,12 +108,12 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
     }
     let acc = nutX;
     for (let f = 0; f < NUM_FRETS; f++) {
-      acc += (weights[f] / weightSum) * boardSpan;
+      acc += fretDir * (weights[f] / weightSum) * boardSpan;
       fretXs.push(acc);
     }
 
     const getFretCenterX = (fret: number): number => {
-      if (fret <= 0) return nutX - 1;
+      if (fret <= 0) return nutX - fretDir;
       const clamped = Math.min(NUM_FRETS, fret);
       return (fretXs[clamped - 1] + fretXs[clamped]) / 2;
     };
@@ -125,7 +140,7 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
       ctx.fillRect(0, 0, size.width, boardHeight);
 
       ctx.fillStyle = c.neckBoardBg;
-      ctx.fillRect(nutX, 4, boardRight - nutX, boardHeight - 8);
+      ctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
 
       const woodImg = woodImgRef.current;
       if (!woodPattern && woodImg && woodImg.complete && woodImg.naturalWidth > 0) {
@@ -136,7 +151,7 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         ctx.globalCompositeOperation = "soft-light";
         ctx.globalAlpha = 0.15;
         ctx.fillStyle = woodPattern;
-        ctx.fillRect(nutX, 4, boardRight - nutX, boardHeight - 8);
+        ctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
         ctx.restore();
       }
 
@@ -148,7 +163,7 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
       boardGrad.addColorStop(0.78, "rgba(255, 255, 255, 0.015)");
       boardGrad.addColorStop(1, "rgba(0, 0, 0, 0.26)");
       ctx.fillStyle = boardGrad;
-      ctx.fillRect(nutX, 4, boardRight - nutX, boardHeight - 8);
+      ctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
 
       // 2. Fret inlays
       const midY = (stringTop + stringBottom) / 2;
@@ -186,8 +201,8 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         ctx.strokeStyle = c.neckString;
         ctx.lineWidth = thickness;
         ctx.beginPath();
-        ctx.moveTo(GUTTER_WIDTH, sy);
-        ctx.lineTo(boardRight, sy);
+        ctx.moveTo(stringGutterEdge, sy);
+        ctx.lineTo(bridgeX, sy);
         ctx.stroke();
       }
 
@@ -287,7 +302,7 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillStyle = c.accent;
-          ctx.fillText("×", nutX - 1, cy);
+          ctx.fillText("×", nutX - fretDir, cy);
           ctx.restore();
           continue;
         }
@@ -301,7 +316,7 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(cx, cy);
-        ctx.lineTo(boardRight, cy);
+        ctx.lineTo(bridgeX, cy);
         ctx.stroke();
 
         if (isAttack) {
@@ -330,14 +345,14 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         ctx.fillText(String(m.fret), cx, cy + 0.5);
       }
 
-      // 6. Left tuning gutter
+      // 6. Tuning gutter (left in right-handed mode, right in left-handed mode)
       ctx.fillStyle = c.gutterBg;
-      ctx.fillRect(0, 0, GUTTER_WIDTH, size.height);
+      ctx.fillRect(gutterLeft, 0, GUTTER_WIDTH, size.height);
       ctx.strokeStyle = c.gutterBorder;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(GUTTER_WIDTH - 0.5, 0);
-      ctx.lineTo(GUTTER_WIDTH - 0.5, size.height);
+      ctx.moveTo(gutterBorderX, 0);
+      ctx.lineTo(gutterBorderX, size.height);
       ctx.stroke();
 
       ctx.textAlign = "center";
@@ -352,14 +367,14 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         if (accidental) {
           ctx.font = `500 13px ${sansFont}`;
           ctx.fillStyle = isStringActive ? c.accent : c.tuningActiveText;
-          ctx.fillText(baseNote, GUTTER_WIDTH / 2 - 4, sy + 0.5);
+          ctx.fillText(baseNote, gutterCenterX - 4, sy + 0.5);
           ctx.font = `500 10px ${sansFont}`;
           ctx.fillStyle = isStringActive ? c.accent : c.tuningAccidental;
-          ctx.fillText(accidental, GUTTER_WIDTH / 2 + 5, sy + 1);
+          ctx.fillText(accidental, gutterCenterX + 5, sy + 1);
         } else {
           ctx.font = `500 13px ${sansFont}`;
           ctx.fillStyle = isStringActive ? c.accent : c.tuningActiveText;
-          ctx.fillText(baseNote, GUTTER_WIDTH / 2, sy + 0.5);
+          ctx.fillText(baseNote, gutterCenterX, sy + 0.5);
         }
       }
 
@@ -374,6 +389,8 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
       ctx.lineTo(size.width, boardHeight + 0.5);
       ctx.moveTo(0, size.height - 0.5);
       ctx.lineTo(size.width, size.height - 0.5);
+      ctx.moveTo(gutterBorderX, boardHeight);
+      ctx.lineTo(gutterBorderX, size.height);
       ctx.stroke();
 
       ctx.font = `500 11px ${monoFont}`;
@@ -398,7 +415,7 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
 
     rafId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(rafId);
-  }, [song, track, engine, size, theme]);
+  }, [song, track, engine, size, theme, leftHanded]);
 
   return (
     <div
@@ -406,7 +423,11 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
       className="relative w-full h-full select-none overflow-hidden bg-ink-1"
     >
       <canvas ref={canvasRef} className="block w-full h-full" />
-      <div className="pointer-events-none absolute top-2.5 right-3.5 hidden sm:flex items-center gap-3.5 rounded-md px-2.5 py-1 bg-ink-1/90 border border-line text-[11px] text-fg-2">
+      <div
+        className={`pointer-events-none absolute top-2.5 hidden sm:flex items-center gap-3.5 rounded-md px-2.5 py-1 bg-ink-1/90 border border-line text-[11px] text-fg-2 ${
+          leftHanded ? "left-3.5" : "right-3.5"
+        }`}
+      >
         <span className="flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full" style={{ backgroundColor: theme.canvas.accent }} />
           Attack
@@ -420,6 +441,32 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
           Next
         </span>
       </div>
+      {onToggleLeftHanded && (
+        <button
+          type="button"
+          onClick={onToggleLeftHanded}
+          aria-pressed={leftHanded}
+          aria-label={
+            leftHanded
+              ? "Switch fretboard to right-handed"
+              : "Flip fretboard for left-handed players"
+          }
+          title={
+            leftHanded
+              ? "Left-handed fretboard — click to flip to right-handed"
+              : "Right-handed fretboard — click to flip for left-handed"
+          }
+          style={{ width: GUTTER_WIDTH, height: FRET_BAR_HEIGHT }}
+          className={`absolute bottom-0 flex items-center justify-center gap-1 font-mono text-[10px] font-medium tracking-[0.04em] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-amber/70 ${
+            leftHanded
+              ? "right-0 text-amber hover:bg-amber/10"
+              : "left-0 text-fg-2 hover:bg-fg-0/[0.06] hover:text-fg-0"
+          }`}
+        >
+          <FlipHorizontal2 className="h-3 w-3 shrink-0" strokeWidth={2} />
+          <span>{leftHanded ? "LH" : "RH"}</span>
+        </button>
+      )}
     </div>
   );
 };

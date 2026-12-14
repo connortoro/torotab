@@ -295,6 +295,7 @@ export const TabPlayerApp: React.FC = () => {
 
   const [tempoScale, setTempoScale] = useState(1.0);
   const [showFretboard, setShowFretboard] = useState(true);
+  const [leftHanded, setLeftHanded] = useState(false);
   const [metronome, setMetronome] = useState(false);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -313,6 +314,25 @@ export const TabPlayerApp: React.FC = () => {
     setIsMac(
       /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
     );
+    try {
+      if (window.localStorage.getItem("torotab:leftHanded") === "1") {
+        setLeftHanded(true);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const toggleLeftHanded = useCallback(() => {
+    setLeftHanded((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("torotab:leftHanded", next ? "1" : "0");
+      } catch {
+        // Ignore storage access errors
+      }
+      return next;
+    });
   }, []);
 
   useEffect(() => {
@@ -795,6 +815,8 @@ export const TabPlayerApp: React.FC = () => {
                   track={activeTrack}
                   engine={engine}
                   theme={theme}
+                  leftHanded={leftHanded}
+                  onToggleLeftHanded={toggleLeftHanded}
                 />
               </section>
             )}
