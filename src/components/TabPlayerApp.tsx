@@ -990,20 +990,44 @@ export const TabPlayerApp: React.FC = () => {
               </IconBtn>
               <button
                 type="button"
-                onClick={() => updateTempoScale(1)}
-                title="Click to reset tempo to 100%"
-                className="ml-0.5 flex h-7 items-baseline gap-1 rounded-md px-2 pt-[5px] hover:bg-fg-0/[0.06] cursor-pointer"
+                aria-pressed={metronome}
+                onClick={toggleMetronome}
+                title={
+                  metronome
+                    ? "Metronome on — click to turn off"
+                    : "Metronome off — click to turn on"
+                }
+                className={`ml-0.5 flex h-7 items-baseline gap-1 rounded-md px-2 pt-[5px] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
+                  metronome
+                    ? "bg-amber/15 text-amber ring-1 ring-inset ring-amber/35 hover:bg-amber/20"
+                    : "text-fg-0 hover:bg-fg-0/[0.06]"
+                }`}
               >
-                <span className="w-[3ch] text-right font-mono text-[13px] tabular-nums text-fg-0">
+                <span
+                  className={`w-[3ch] text-right font-mono text-[13px] tabular-nums ${
+                    metronome ? "text-amber" : "text-fg-0"
+                  }`}
+                >
                   {effectiveBpm}
                 </span>
-                <span className="text-[11px] text-fg-2">BPM</span>
-                {tempoScale !== 1 && (
-                  <span className="ml-1 font-mono text-[11px] text-accent-2">
-                    {Math.round(tempoScale * 100)}%
-                  </span>
-                )}
+                <span
+                  className={`text-[11px] ${
+                    metronome ? "text-amber/80" : "text-fg-2"
+                  }`}
+                >
+                  BPM
+                </span>
               </button>
+              {tempoScale !== 1 && (
+                <button
+                  type="button"
+                  onClick={() => updateTempoScale(1)}
+                  title="Click to reset tempo to 100%"
+                  className="flex h-7 items-center rounded-md px-1.5 font-mono text-[11px] text-accent-2 transition-colors duration-150 hover:bg-fg-0/[0.06] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+                >
+                  {Math.round(tempoScale * 100)}%
+                </button>
+              )}
             </div>
 
             <Divider />
@@ -1036,13 +1060,6 @@ export const TabPlayerApp: React.FC = () => {
             {/* Custom Theme Drop-Up with visual palette previews */}
             <ThemeDropup themeId={themeId} onSelect={setThemeId} />
 
-            <Toggle
-              label="Click"
-              on={metronome}
-              onClick={toggleMetronome}
-              title="Toggle Metronome"
-              tone="primary"
-            />
             <Toggle
               label="Neck"
               on={showFretboard}
