@@ -1,5 +1,12 @@
 export type LegatoType = "hammer" | "pull";
 
+export interface TabBendPoint {
+  /** Normalized time position along the note's playback duration (0..1) */
+  position: number;
+  /** Pitch offset in semitones relative to the fretted note (e.g. 1 = half-step, 2 = full-step) */
+  semitones: number;
+}
+
 export interface TabNote {
   id: string;
   measureIndex: number;
@@ -7,6 +14,8 @@ export interface TabNote {
   startBeat: number;
   /** Duration in quarter-note beats */
   durationBeats: number;
+  /** Total playback duration in beats when tied to following continuation note(s) */
+  tiedDurationBeats?: number;
   /** 0 = highest string (top line), N-1 = lowest string (bottom line) */
   stringIndex: number;
   fret: number;
@@ -21,6 +30,7 @@ export interface TabNote {
   legatoFromBeat?: number;
   slideOut?: "up" | "down" | "legato" | "shift";
   hasBend?: boolean;
+  bendPoints?: TabBendPoint[];
   hasVibrato?: boolean;
   velocity: number;
 }

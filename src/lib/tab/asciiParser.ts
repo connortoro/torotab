@@ -1,4 +1,11 @@
-import { TabChord, TabMeasure, TabNote, TabSong, midiToTuningLabel } from "./types";
+import {
+  TabBendPoint,
+  TabChord,
+  TabMeasure,
+  TabNote,
+  TabSong,
+  midiToTuningLabel,
+} from "./types";
 
 const STANDARD_TUNING_MIDI = [64, 59, 55, 50, 45, 40];
 
@@ -241,6 +248,7 @@ export function parseAsciiTab(text: string, fileName?: string): TabSong {
             let slideOut: TabNote["slideOut"];
             let hasVibrato = false;
             let hasBend = false;
+            let bendPoints: TabBendPoint[] | undefined;
 
             while (endCol < slice.length) {
               const nextCh = slice[endCol];
@@ -262,6 +270,54 @@ export function parseAsciiTab(text: string, fileName?: string): TabSong {
               if (nextCh === "b") {
                 hasBend = true;
                 endCol++;
+                // Check for optional target fret after 'b', e.g., 7b9 or 7b9r7
+                let targetSemitones = 2;
+                if (
+                  endCol < slice.length &&
+                  slice[endCol] >= "0" &&
+                  slice[endCol] <= "9"
+                ) {
+                  let targetStr = slice[endCol];
+                  if (
+                    endCol + 1 < slice.length &&
+                    slice[endCol + 1] >= "0" &&
+                    slice[endCol + 1] <= "9"
+                  ) {
+                    const twoDigit = parseInt(targetStr + slice[endCol + 1], 10);
+                    if (twoDigit <= 24) {
+                      targetStr += slice[endCol + 1];
+                    }
+                  }
+                  const targetFret = parseInt(targetStr, 10);
+                  if (targetFret > fret && targetFret - fret <= 4) {
+                    targetSemitones = targetFret - fret;
+                  }
+                  endCol += targetStr.length;
+                }
+                let hasRelease = false;
+                if (endCol < slice.length && slice[endCol] === "r") {
+                  hasRelease = true;
+                  endCol++;
+                  // Skip optional release fret digits
+                  while (
+                    endCol < slice.length &&
+                    slice[endCol] >= "0" &&
+                    slice[endCol] <= "9"
+                  ) {
+                    endCol++;
+                  }
+                }
+                bendPoints = hasRelease
+                  ? [
+                      { position: 0, semitones: 0 },
+                      { position: 0.4, semitones: targetSemitones },
+                      { position: 0.55, semitones: targetSemitones },
+                      { position: 0.95, semitones: 0 },
+                    ]
+                  : [
+                      { position: 0, semitones: 0 },
+                      { position: 0.35, semitones: targetSemitones },
+                    ];
                 continue;
               }
               if (nextCh === "-") {
@@ -292,13 +348,14 @@ export function parseAsciiTab(text: string, fileName?: string): TabSong {
                   : undefined,
               slideOut,
               hasBend,
+              bendPoints,
               hasVibrato,
               velocity: 0.85,
             };
             notes.push(note);
             lastNoteOnString = note;
             pendingLegato = undefined;
-            col += numStr.length;
+            col = hasBend ? endCol : col + numStr.length;
             continue;
           }
           col++;

@@ -353,9 +353,10 @@ export class TabPlaybackEngine {
 
       if (note.isTiedContinuation) continue;
 
+      const playbackBeats = note.tiedDurationBeats ?? note.durationBeats;
       const noteStartSongSec = this.beatToSongSec(note.startBeat);
       const noteEndSongSec = this.beatToSongSec(
-        note.startBeat + note.durationBeats
+        note.startBeat + playbackBeats
       );
       const when =
         this.anchorAudioTime +
@@ -376,6 +377,8 @@ export class TabPlaybackEngine {
           isHarmonic: note.isHarmonic,
           isLegato: Boolean(note.legato),
           stringIndex: note.stringIndex,
+          hasBend: note.hasBend,
+          bendPoints: note.bendPoints,
         });
       }
     }

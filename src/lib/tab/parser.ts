@@ -2,6 +2,7 @@ import * as alphaTab from "@coderline/alphatab";
 import { parseAsciiTab } from "./asciiParser";
 import {
   LegatoType,
+  TabBendPoint,
   TabChord,
   TabMeasure,
   TabNote,
@@ -74,6 +75,89 @@ function mapSlideOut(slideOutType?: number): TabNote["slideOut"] {
     default:
       return undefined;
   }
+}
+
+function extractNoteBendAndTie(
+  n: alphaTab.model.Note,
+  beatDurationBeats: number
+): {
+  hasBend: boolean;
+  bendPoints?: TabBendPoint[];
+  tiedDurationBeats?: number;
+} {
+  const chain: alphaTab.model.Note[] = [n];
+  if (!n.isTieDestination && n.isTieOrigin && n.tieDestination) {
+    const visited = new Set<alphaTab.model.Note>([n]);
+    let curr: alphaTab.model.Note | null = n.tieDestination;
+    while (curr && !visited.has(curr)) {
+      visited.add(curr);
+      chain.push(curr);
+      curr = curr.isTieOrigin ? curr.tieDestination : null;
+    }
+  }
+
+  const chainStartTicks = n.beat.absolutePlaybackStart;
+  let totalTicks = Math.max(1, n.beat.playbackDuration);
+  if (chain.length > 1) {
+    const last = chain[chain.length - 1];
+    const spanTicks =
+      last.beat.absolutePlaybackStart +
+      last.beat.playbackDuration -
+      chainStartTicks;
+    const sumTicks = chain.reduce(
+      (acc, item) => acc + Math.max(1, item.beat.playbackDuration),
+      0
+    );
+    totalTicks = Math.max(totalTicks, spanTicks, sumTicks);
+  }
+
+  const tiedDurationBeats =
+    chain.length > 1
+      ? Math.max(beatDurationBeats, totalTicks / TICKS_PER_BEAT)
+      : undefined;
+
+  const anyBend = chain.some(
+    (item) =>
+      Boolean(item.hasBend) && item.bendPoints && item.bendPoints.length > 0
+  );
+
+  if (!anyBend) {
+    return {
+      hasBend: Boolean(n.hasBend),
+      tiedDurationBeats,
+    };
+  }
+
+  const points: TabBendPoint[] = [];
+  for (const item of chain) {
+    const segStart = Math.max(
+      0,
+      (item.beat.absolutePlaybackStart - chainStartTicks) / totalTicks
+    );
+    const segSpan = Math.max(0, item.beat.playbackDuration / totalTicks);
+    if (item.hasBend && item.bendPoints && item.bendPoints.length > 0) {
+      for (const bp of item.bendPoints) {
+        const localPos = Math.max(0, Math.min(1, bp.offset / 60));
+        const pos = Math.max(0, Math.min(1, segStart + localPos * segSpan));
+        const semitones = bp.value * 0.5;
+        const prev = points[points.length - 1];
+        if (
+          prev &&
+          Math.abs(prev.position - pos) < 1e-4 &&
+          Math.abs(prev.semitones - semitones) < 1e-4
+        ) {
+          continue;
+        }
+        points.push({ position: pos, semitones });
+      }
+    }
+  }
+
+  return {
+    hasBend: Boolean(n.hasBend) || points.length > 0,
+    bendPoints: points.length > 0 ? points : undefined,
+    tiedDurationBeats,
+  };
 }
 
 function normalizeAlphaTabScore(
@@ -185,11 +269,15 @@ function normalizeAlphaTabScore(
                 n.hammerPullOrigin.beat.absolutePlaybackStart / TICKS_PER_BEAT;
             }
 
+            const { hasBend, bendPoints, tiedDurationBeats } =
+              extractNoteBendAndTie(n, beatDuration);
+
             notes.push({
               id: `t${track.index}-n${noteCounter++}`,
               measureIndex: barIdx,
               startBeat: beatStart,
               durationBeats: beatDuration,
+              tiedDurationBeats,
               stringIndex,
               fret,
               midi,
@@ -201,7 +289,8 @@ function normalizeAlphaTabScore(
               legato,
               legatoFromBeat,
               slideOut: mapSlideOut(n.slideOutType),
-              hasBend: Boolean(n.hasBend),
+              hasBend,
+              bendPoints,
               hasVibrato: n.vibrato !== 0,
               velocity: velocityFromDynamic(n.dynamics),
             });
