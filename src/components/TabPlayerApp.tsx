@@ -1,8 +1,17 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, RotateCcw, Upload } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  FolderOpen,
+  Loader2,
+  RotateCcw,
+  Search,
+  Upload,
+} from "lucide-react";
 import { TabPlaybackEngine } from "@/lib/audio/playbackEngine";
+import { StoredTabMeta } from "@/lib/storage/types";
 import {
   parseTabBytes,
   parseTabFile,
@@ -16,6 +25,7 @@ import {
   applyThemeCssVars,
 } from "@/lib/theme";
 import { FretboardView } from "./FretboardView";
+import { TabSearchModal } from "./TabSearchModal";
 import { TabSheet } from "./TabSheet";
 
 const ACCEPTED_EXTENSIONS =
@@ -292,6 +302,13 @@ export const TabPlayerApp: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [isMac, setIsMac] = useState(true);
 
+  const [loadedFile, setLoadedFile] = useState<File | null>(null);
+  const [savedTabId, setSavedTabId] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [libraryRefreshKey, setLibraryRefreshKey] = useState(0);
+
   useEffect(() => {
     setIsMac(
       /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
@@ -324,15 +341,68 @@ export const TabPlayerApp: React.FC = () => {
     [engine]
   );
 
+  const loadLibraryTab = useCallback(
+    async (tab: StoredTabMeta) => {
+      setSearchOpen(false);
+      setIsLoading(true);
+      setError(null);
+      setUploadNotice(null);
+      try {
+        const res = await fetch(`/api/tabs/${encodeURIComponent(tab.id)}`);
+        if (!res.ok) throw new Error("Failed to load tab from library.");
+        const buf = await res.arrayBuffer();
+        const parsed = await parseTabBytes(new Uint8Array(buf), tab.fileName);
+        applyLoadedSong(parsed);
+        setLoadedFile(null);
+        setSavedTabId(tab.id);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to load tab from library."
+        );
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [applyLoadedSong]
+  );
+
   const loadSampleTab = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    setUploadNotice(null);
     try {
+      // Prefer loading from the persisted library first (defaults to Canon Rock if present)
+      const listRes = await fetch("/api/tabs", { cache: "no-store" });
+      if (listRes.ok) {
+        const data = await listRes.json();
+        const tabs: StoredTabMeta[] = Array.isArray(data.tabs) ? data.tabs : [];
+        const initial =
+          tabs.find((t) => t.fileName.toLowerCase() === "canon.gp") ?? tabs[0];
+        if (initial) {
+          const tabRes = await fetch(
+            `/api/tabs/${encodeURIComponent(initial.id)}`
+          );
+          if (tabRes.ok) {
+            const buf = await tabRes.arrayBuffer();
+            const parsed = await parseTabBytes(
+              new Uint8Array(buf),
+              initial.fileName
+            );
+            applyLoadedSong(parsed);
+            setLoadedFile(null);
+            setSavedTabId(initial.id);
+            return;
+          }
+        }
+      }
+
       const res = await fetch("/samples/canon.gp");
       if (!res.ok) throw new Error("Sample tab file not found.");
       const buf = await res.arrayBuffer();
       const parsed = await parseTabBytes(new Uint8Array(buf), "canon.gp");
       applyLoadedSong(parsed);
+      setLoadedFile(null);
+      setSavedTabId(null);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to load sample tab."
@@ -360,9 +430,12 @@ export const TabPlayerApp: React.FC = () => {
     async (file: File) => {
       setIsLoading(true);
       setError(null);
+      setUploadNotice(null);
       try {
         const parsed = await parseTabFile(file);
         applyLoadedSong(parsed);
+        setLoadedFile(file);
+        setSavedTabId(null);
       } catch (err) {
         setError(
           err instanceof Error ? err.message : "Could not parse tab file."
@@ -373,6 +446,36 @@ export const TabPlayerApp: React.FC = () => {
     },
     [applyLoadedSong]
   );
+
+  const handleUploadCurrent = useCallback(async () => {
+    if (!loadedFile || isUploading) return;
+    setIsUploading(true);
+    setError(null);
+    setUploadNotice(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", loadedFile);
+      if (song?.title) formData.append("title", song.title);
+      if (song?.artist) formData.append("artist", song.artist);
+
+      const res = await fetch("/api/tabs", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to upload tab.");
+      }
+      setSavedTabId(data.tab.id);
+      setLoadedFile(null);
+      setLibraryRefreshKey((k) => k + 1);
+      setUploadNotice(data.alreadyExists ? "Already saved" : "Saved");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to upload tab.");
+    } finally {
+      setIsUploading(false);
+    }
+  }, [isUploading, loadedFile, song]);
 
   const openPicker = useCallback(() => {
     fileInputRef.current?.click();
@@ -437,11 +540,19 @@ export const TabPlayerApp: React.FC = () => {
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+        return;
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {
         e.preventDefault();
         fileInputRef.current?.click();
         return;
       }
+
+      if (searchOpen) return;
 
       const target = e.target as HTMLElement | null;
       if (
@@ -470,7 +581,7 @@ export const TabPlayerApp: React.FC = () => {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [engine, handleSeek, restart, song, togglePlay]);
+  }, [engine, handleSeek, restart, searchOpen, song, togglePlay]);
 
   // Global drag-and-drop
   useEffect(() => {
@@ -550,47 +661,89 @@ export const TabPlayerApp: React.FC = () => {
 
       {/* Naturally scrolling page content (header + centered title scroll away as you read) */}
       <div className="relative z-10 mx-auto w-full max-w-[1280px] px-4 pt-6 pb-32 sm:px-8 sm:pt-8 lg:px-12">
-        {/* TOP NAV (scrolls away cleanly): Logo on left, tactile Upload Tab button on right */}
+        {/* TOP NAV (scrolls away cleanly): Search + Logo on left, Upload & Load buttons on right */}
         <header className="flex items-center justify-between gap-4">
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-            className="group flex items-center gap-2.5 rounded-lg py-1 pr-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
-          >
-            <div className="paper-card grid h-9 w-9 place-items-center rounded-lg bg-ink-1 ring-1 ring-inset ring-line transition-colors duration-150 group-hover:ring-line-2">
-              <BrandGlyph
-                accent={theme.css.accent}
-                accent2={theme.css.accent2}
-              />
-            </div>
-            <span className="font-mono text-[14px] font-semibold tracking-tight text-fg-0">
-              torotab
-            </span>
-          </a>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search saved tabs"
+              title={`Search tabs (${isMac ? "⌘K" : "Ctrl K"})`}
+              className="paper-card grid h-9 w-9 place-items-center rounded-lg bg-ink-1 text-fg-1 ring-1 ring-inset ring-line transition-colors duration-150 hover:bg-ink-2 hover:text-fg-0 hover:ring-line-2 active:translate-y-px cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+            >
+              <Search className="h-4 w-4" strokeWidth={2} />
+            </button>
 
-          {/* Crisp machined Upload Tab button */}
-          <button
-            type="button"
-            onClick={openPicker}
-            title="Upload a tab — or drop a file anywhere"
-            className="group flex h-9 items-center gap-2.5 rounded-md border border-line bg-ink-1 px-3.5 text-[13px] font-medium tracking-[-0.01em] text-fg-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.35)] transition-all duration-150 hover:border-line-2 hover:bg-ink-2 active:translate-y-px cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
-          >
-            <Upload
-              className="h-3.5 w-3.5 text-amber transition-transform duration-150 group-hover:-translate-y-0.5"
-              strokeWidth={2}
-            />
-            <span>{isDraggingFile ? "Release to load" : "Upload tab"}</span>
-            <span
-              aria-hidden="true"
-              className="hidden h-3.5 w-px bg-line-2/80 sm:block"
-            />
-            <kbd className="hidden font-mono text-[11px] font-normal text-fg-2 transition-colors group-hover:text-fg-1 sm:inline">
-              {isMac ? "⌘O" : "Ctrl O"}
-            </kbd>
-          </button>
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              className="group flex items-center gap-2.5 rounded-lg py-1 pr-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+            >
+              <div className="paper-card grid h-9 w-9 place-items-center rounded-lg bg-ink-1 ring-1 ring-inset ring-line transition-colors duration-150 group-hover:ring-line-2">
+                <BrandGlyph
+                  accent={theme.css.accent}
+                  accent2={theme.css.accent2}
+                />
+              </div>
+              <span className="font-mono text-[14px] font-semibold tracking-tight text-fg-0">
+                torotab
+              </span>
+            </a>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Persist currently loaded local tab to library */}
+            {loadedFile && !savedTabId && (
+              <button
+                type="button"
+                onClick={() => void handleUploadCurrent()}
+                disabled={isUploading}
+                title="Save this tab to your persistent library"
+                className="group flex h-9 items-center gap-2 rounded-md border border-amber/40 bg-amber/12 px-3.5 text-[13px] font-medium tracking-[-0.01em] text-fg-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.25)] transition-all duration-150 hover:border-amber/70 hover:bg-amber/18 active:translate-y-px disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+              >
+                {isUploading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber" />
+                ) : (
+                  <Upload
+                    className="h-3.5 w-3.5 text-amber transition-transform duration-150 group-hover:-translate-y-0.5"
+                    strokeWidth={2}
+                  />
+                )}
+                <span>{isUploading ? "Uploading…" : "Upload"}</span>
+              </button>
+            )}
+
+            {uploadNotice && savedTabId && (
+              <span className="flex h-9 items-center gap-1.5 rounded-md border border-line bg-ink-1/80 px-3 text-[12px] font-medium text-fg-1">
+                <Check className="h-3.5 w-3.5 text-amber" strokeWidth={2.25} />
+                {uploadNotice}
+              </span>
+            )}
+
+            {/* Crisp machined Load Tab button */}
+            <button
+              type="button"
+              onClick={openPicker}
+              title="Load a tab from your computer — or drop a file anywhere"
+              className="group flex h-9 items-center gap-2.5 rounded-md border border-line bg-ink-1 px-3.5 text-[13px] font-medium tracking-[-0.01em] text-fg-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.35)] transition-all duration-150 hover:border-line-2 hover:bg-ink-2 active:translate-y-px cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+            >
+              <FolderOpen
+                className="h-3.5 w-3.5 text-amber transition-transform duration-150 group-hover:-translate-y-0.5"
+                strokeWidth={2}
+              />
+              <span>{isDraggingFile ? "Release to load" : "Load tab"}</span>
+              <span
+                aria-hidden="true"
+                className="hidden h-3.5 w-px bg-line-2/80 sm:block"
+              />
+              <kbd className="hidden font-mono text-[11px] font-normal text-fg-2 transition-colors group-hover:text-fg-1 sm:inline">
+                {isMac ? "⌘O" : "Ctrl O"}
+              </kbd>
+            </button>
+          </div>
         </header>
 
         {/* BIG CENTERED SONG TITLE (scrolls away with the page) */}
@@ -676,8 +829,8 @@ export const TabPlayerApp: React.FC = () => {
                 onClick={openPicker}
                 className="flex h-10 items-center gap-2 rounded-lg bg-amber px-4 text-[13px] font-medium text-ink-0 transition-colors duration-150 hover:bg-amber-hi cursor-pointer"
               >
-                <Upload className="h-4 w-4" strokeWidth={2} />
-                Choose file
+                <FolderOpen className="h-4 w-4" strokeWidth={2} />
+                Load file
               </button>
               <button
                 type="button"
@@ -878,6 +1031,15 @@ export const TabPlayerApp: React.FC = () => {
           </div>
         </footer>
       </div>
+
+      {/* Tab Library Search Modal */}
+      <TabSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelect={(tab) => void loadLibraryTab(tab)}
+        activeTabId={savedTabId}
+        refreshKey={libraryRefreshKey}
+      />
 
       {/* Drag-and-Drop Overlay */}
       {isDraggingFile && (
