@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, RotateCcw, Upload } from "lucide-react";
+import { Check, ChevronDown, RotateCcw, Upload } from "lucide-react";
 import { TabPlaybackEngine } from "@/lib/audio/playbackEngine";
 import {
   parseTabBytes,
@@ -137,6 +137,134 @@ const Toggle: React.FC<ToggleProps> = ({
   </button>
 );
 
+const ThemeDropup: React.FC<{
+  themeId: ThemeId;
+  onSelect: (id: ThemeId) => void;
+}> = ({ themeId, onSelect }) => {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const active = THEMES[themeId];
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Select color theme"
+        onClick={() => setOpen((v) => !v)}
+        className={`flex h-8 items-center gap-2 rounded-md px-2 text-[13px] text-fg-0 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
+          open ? "bg-fg-0/[0.08]" : "hover:bg-fg-0/[0.06]"
+        }`}
+      >
+        <span aria-hidden="true" className="flex items-center -space-x-1">
+          <span
+            className="h-2.5 w-2.5 rounded-full ring-1 ring-ink-1"
+            style={{ backgroundColor: active.swatch }}
+          />
+          <span
+            className="h-2.5 w-2.5 rounded-full ring-1 ring-ink-1"
+            style={{ backgroundColor: active.swatch2 }}
+          />
+        </span>
+        <span className="leading-none">{active.label}</span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 text-fg-2 transition-transform duration-150 ${
+            open ? "rotate-180 text-fg-0" : ""
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Color themes"
+          className="absolute right-0 bottom-full z-50 mb-2.5 w-56 origin-bottom-right rounded-lg border border-line-2/85 bg-ink-1/96 p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+        >
+          <div className="px-2 pt-1 pb-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-fg-3">
+            Theme
+          </div>
+          <div className="flex flex-col gap-0.5">
+            {THEME_ORDER.map((id) => {
+              const t = THEMES[id];
+              const isSelected = id === themeId;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    onSelect(id);
+                    setOpen(false);
+                  }}
+                  className={`group flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-100 cursor-pointer ${
+                    isSelected
+                      ? "bg-fg-0/[0.08] text-fg-0"
+                      : "text-fg-1 hover:bg-fg-0/[0.05] hover:text-fg-0"
+                  }`}
+                >
+                  {/* 4-chip mini palette preview: canvas bg, elevated surface, primary & secondary accents */}
+                  <span
+                    aria-hidden="true"
+                    className="flex h-5 w-11 shrink-0 overflow-hidden rounded-[4px] ring-1 ring-white/10"
+                  >
+                    <span
+                      className="flex-1"
+                      style={{ backgroundColor: t.css.ink0 }}
+                    />
+                    <span
+                      className="flex-1"
+                      style={{ backgroundColor: t.css.ink2 }}
+                    />
+                    <span
+                      className="flex-1"
+                      style={{ backgroundColor: t.swatch }}
+                    />
+                    <span
+                      className="flex-1"
+                      style={{ backgroundColor: t.swatch2 }}
+                    />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
+                    {t.label}
+                  </span>
+                  <Check
+                    className={`h-3.5 w-3.5 shrink-0 transition-opacity ${
+                      isSelected
+                        ? "opacity-100 text-amber"
+                        : "opacity-0"
+                    }`}
+                    strokeWidth={2.25}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const TabPlayerApp: React.FC = () => {
   const engineRef = useRef<TabPlaybackEngine | null>(null);
   if (!engineRef.current) {
@@ -146,7 +274,7 @@ export const TabPlayerApp: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [themeId, setThemeId] = useState<ThemeId>("leaf");
+  const [themeId, setThemeId] = useState<ThemeId>("nord");
   const theme = THEMES[themeId];
 
   const [song, setSong] = useState<TabSong | null>(null);
@@ -443,22 +571,25 @@ export const TabPlayerApp: React.FC = () => {
             </span>
           </a>
 
-          {/* Tactile Upload Tab CTA */}
+          {/* Crisp machined Upload Tab button */}
           <button
             type="button"
             onClick={openPicker}
             title="Upload a tab — or drop a file anywhere"
-            className="paper-card group relative flex items-center gap-2.5 rounded-xl border border-line-2 bg-ink-1/90 px-3 py-2 text-left transition-all duration-150 hover:border-amber/50 hover:bg-ink-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+            className="group flex h-9 items-center gap-2.5 rounded-md border border-line bg-ink-1 px-3.5 text-[13px] font-medium tracking-[-0.01em] text-fg-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.35)] transition-all duration-150 hover:border-line-2 hover:bg-ink-2 active:translate-y-px cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
           >
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-fg-0/[0.06] text-fg-1 ring-1 ring-inset ring-line-2/70 transition-colors duration-150 group-hover:bg-amber group-hover:text-ink-0 group-hover:ring-transparent">
-              <Upload className="h-3.5 w-3.5" strokeWidth={2} />
-            </span>
-            <span className="flex items-center gap-2 text-[13px] font-medium leading-4 text-fg-0">
-              {isDraggingFile ? "Release to load" : "Upload tab"}
-              <kbd className="hidden rounded bg-fg-0/[0.08] px-1.5 py-0.5 font-mono text-[10px] leading-none text-fg-2 sm:inline">
-                {isMac ? "⌘O" : "Ctrl O"}
-              </kbd>
-            </span>
+            <Upload
+              className="h-3.5 w-3.5 text-amber transition-transform duration-150 group-hover:-translate-y-0.5"
+              strokeWidth={2}
+            />
+            <span>{isDraggingFile ? "Release to load" : "Upload tab"}</span>
+            <span
+              aria-hidden="true"
+              className="hidden h-3.5 w-px bg-line-2/80 sm:block"
+            />
+            <kbd className="hidden font-mono text-[11px] font-normal text-fg-2 transition-colors group-hover:text-fg-1 sm:inline">
+              {isMac ? "⌘O" : "Ctrl O"}
+            </kbd>
           </button>
         </header>
 
@@ -563,9 +694,9 @@ export const TabPlayerApp: React.FC = () => {
       {/* =====================================================================
           FIXED BOTTOM PLAYER DOCK (everything lives here, stuck to the bottom)
           ===================================================================== */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-4 sm:px-8 sm:pb-5 lg:px-12">
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 sm:px-8 lg:px-12">
         <footer
-          className={`paper-card pointer-events-auto mx-auto w-full max-w-[1280px] rounded-xl border bg-ink-1/92 px-3 py-3 shadow-[0_14px_44px_rgba(0,0,0,0.68)] backdrop-blur-md transition-[border-color,box-shadow] duration-150 sm:px-4 ${
+          className={`paper-card pointer-events-auto mx-auto w-full max-w-[1280px] rounded-t-xl border border-b-0 bg-ink-1/92 px-3 py-3.5 shadow-[0_-8px_32px_rgba(0,0,0,0.45)] backdrop-blur-md transition-[border-color,box-shadow] duration-150 sm:px-4 sm:py-4 ${
             isDraggingFile
               ? "border-amber/60 ring-4 ring-amber/10"
               : "border-line-2/75"
@@ -727,39 +858,8 @@ export const TabPlayerApp: React.FC = () => {
               </div>
             )}
 
-            {/* Theme Dropdown (with dual-tone palette swatch) */}
-            <div className="relative flex items-center">
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute left-2 flex items-center -space-x-1"
-              >
-                <span
-                  className="h-2.5 w-2.5 rounded-full ring-1 ring-ink-1"
-                  style={{ backgroundColor: theme.swatch }}
-                />
-                <span
-                  className="h-2.5 w-2.5 rounded-full ring-1 ring-ink-1"
-                  style={{ backgroundColor: theme.swatch2 }}
-                />
-              </span>
-              <select
-                aria-label="Select color theme"
-                value={themeId}
-                onChange={(e) => setThemeId(e.target.value as ThemeId)}
-                className="h-8 appearance-none rounded-md bg-transparent pl-8 pr-7 text-[13px] text-fg-0 hover:bg-fg-0/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 cursor-pointer"
-              >
-                {THEME_ORDER.map((id) => (
-                  <option
-                    key={id}
-                    value={id}
-                    className="bg-ink-1 text-fg-0"
-                  >
-                    {THEMES[id].label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-2" />
-            </div>
+            {/* Custom Theme Drop-Up with visual palette previews */}
+            <ThemeDropup themeId={themeId} onSelect={setThemeId} />
 
             <Toggle
               label="Click"

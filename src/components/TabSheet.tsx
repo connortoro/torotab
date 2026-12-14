@@ -223,24 +223,29 @@ export const TabSheet: React.FC<TabSheetProps> = ({
         const isActiveRow = rIdx === activeRowIdx;
         const isPastRow = rIdx < activeRowIdx;
 
-        // Row surface
+        const rowRadius = 10;
+
+        // Clip row contents to rounded sheet card
+        ctx.save();
+        drawRoundedRect(ctx, 0.5, rowY + 0.5, canvasDims.width - 1, ROW_HEIGHT - 1, rowRadius);
         ctx.fillStyle = isActiveRow ? c.rowActiveBg : c.rowBg;
-        ctx.fillRect(0, rowY, canvasDims.width, ROW_HEIGHT);
+        ctx.fill();
+        ctx.clip();
 
-        // Top & bottom hairlines
-        ctx.strokeStyle = isActiveRow ? c.rowActiveBorder : c.rowBorder;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(0, Math.round(rowY) + 0.5);
-        ctx.lineTo(canvasDims.width, Math.round(rowY) + 0.5);
-        ctx.moveTo(0, Math.round(rowY + ROW_HEIGHT) - 0.5);
-        ctx.lineTo(canvasDims.width, Math.round(rowY + ROW_HEIGHT) - 0.5);
-        ctx.stroke();
-
-        // Active left edge accent
+        // Subtle ambient wash behind the currently playing measure
         if (isActiveRow) {
-          ctx.fillStyle = c.accent;
-          ctx.fillRect(0, rowY, 2.5, ROW_HEIGHT);
+          for (let mIdx = 0; mIdx < row.measures.length; mIdx++) {
+            const ml = row.measures[mIdx];
+            const m = ml.measure;
+            if (
+              playheadBeat >= m.startBeat - 0.001 &&
+              playheadBeat < m.startBeat + m.durationBeats
+            ) {
+              ctx.fillStyle = c.activeMeasureBg;
+              ctx.fillRect(ml.xStart, rowY, ml.xEnd - ml.xStart, ROW_HEIGHT);
+              break;
+            }
+          }
         }
 
         const stringTop = rowY + ROW_HEADER_HEIGHT;
@@ -252,18 +257,19 @@ export const TabSheet: React.FC<TabSheetProps> = ({
 
         // 1. Left Tuning Gutter
         ctx.fillStyle = isActiveRow ? c.gutterActiveBg : c.gutterBg;
-        ctx.fillRect(
-          isActiveRow ? 2.5 : 0,
-          rowY + 1,
-          GUTTER_WIDTH - (isActiveRow ? 2.5 : 0),
-          ROW_HEIGHT - 2
-        );
+        ctx.fillRect(0, rowY, GUTTER_WIDTH, ROW_HEIGHT);
+
+        // Active left edge accent bar (clipped cleanly to card radius)
+        if (isActiveRow) {
+          ctx.fillStyle = c.accent;
+          ctx.fillRect(0, rowY, 3, ROW_HEIGHT);
+        }
 
         ctx.strokeStyle = c.gutterBorder;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(GUTTER_WIDTH - 0.5, rowY + 1);
-        ctx.lineTo(GUTTER_WIDTH - 0.5, rowY + ROW_HEIGHT - 1);
+        ctx.moveTo(GUTTER_WIDTH - 0.5, rowY);
+        ctx.lineTo(GUTTER_WIDTH - 0.5, rowY + ROW_HEIGHT);
         ctx.stroke();
 
         ctx.font = `600 11px ${monoFont}`;
@@ -333,13 +339,23 @@ export const TabSheet: React.FC<TabSheetProps> = ({
           ctx.font = `${isCurrentMeasure ? "600" : "500"} 10px ${monoFont}`;
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
-          ctx.fillStyle = isCurrentMeasure ? c.accent2 : c.barNum;
-          ctx.fillText(String(m.number), mx + 6, rowY + 13);
+          ctx.fillStyle = isCurrentMeasure ? c.accent : c.barNum;
+          ctx.fillText(String(m.number), mx + 7, rowY + 14);
 
           if (m.section) {
-            ctx.font = `600 10px ${sansFont}`;
+            const secLabel = m.section.toUpperCase();
+            ctx.font = `600 9.5px ${sansFont}`;
+            const secW = ctx.measureText(secLabel).width + 10;
+            const secX = mx + 28;
+            const secY = rowY + 7;
+            drawRoundedRect(ctx, secX, secY, secW, 14, 4);
+            ctx.fillStyle = c.sectionBg;
+            ctx.fill();
+            ctx.strokeStyle = c.sectionBorder;
+            ctx.lineWidth = 1;
+            ctx.stroke();
             ctx.fillStyle = c.sectionText;
-            ctx.fillText(m.section.toUpperCase(), mx + 30, rowY + 13);
+            ctx.fillText(secLabel, secX + 5, rowY + 14.5);
           }
 
           const beatsInMeasure = Math.max(1, Math.round(m.durationBeats));
@@ -364,20 +380,37 @@ export const TabSheet: React.FC<TabSheetProps> = ({
           }
         }
 
-        // 4. Chord labels
+        // 4. Chord labels (calm by default; highlighted when currently sounding)
         for (let i = 0; i < chords.length; i++) {
           const ch = chords[i];
           if (ch.beat < row.startBeat - 0.01) continue;
           if (ch.beat >= row.endBeat - 0.01) break;
 
-          const cx = Math.round(beatToX(ch.beat));
-          ctx.fillStyle = isPastRow ? c.chordPastBar : c.chordBar;
-          ctx.fillRect(cx - 1, rowY + 17, 2, 14);
+          const nextChordBeat =
+            i + 1 < chords.length ? chords[i + 1].beat : Infinity;
+          const isActiveChord =
+            isActiveRow &&
+            playheadBeat >= ch.beat - 0.01 &&
+            playheadBeat < nextChordBeat - 0.01;
+          const isPastChord =
+            isPastRow || (isActiveRow && playheadBeat >= nextChordBeat - 0.01);
 
-          ctx.font = `600 12px ${sansFont}`;
+          const cx = Math.round(beatToX(ch.beat));
+          ctx.fillStyle = isActiveChord
+            ? c.chordActiveBar
+            : isPastChord
+              ? c.chordPastBar
+              : c.chordBar;
+          ctx.fillRect(cx - 1, rowY + 17, 2, 13);
+
+          ctx.font = `${isActiveChord ? "600" : "500"} 11.5px ${sansFont}`;
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
-          ctx.fillStyle = isPastRow ? c.chordPastText : c.chordText;
+          ctx.fillStyle = isActiveChord
+            ? c.chordActiveText
+            : isPastChord
+              ? c.chordPastText
+              : c.chordText;
           ctx.fillText(ch.name, cx + 5, rowY + 24);
         }
 
@@ -437,9 +470,9 @@ export const TabSheet: React.FC<TabSheetProps> = ({
                 playheadX >= tailEnd - 2 ? c.accent2 : c.sustainUpcoming;
               ctx.fillRect(tailEnd, ny - 3.5, 1.5, 7);
             } else {
-              ctx.fillStyle = isPast ? c.sustainPast : c.sustainUpcoming;
-              ctx.fillRect(tailStart, ny - 1.25, tailEnd - tailStart, 2.5);
-              ctx.fillRect(tailEnd, ny - 3, 1.5, 6);
+              ctx.fillStyle = isPast ? c.sustainPast : c.sustainIdle;
+              ctx.fillRect(tailStart, ny - 1, tailEnd - tailStart, 2);
+              ctx.fillRect(tailEnd, ny - 2.5, 1.5, 5);
             }
           }
 
@@ -514,8 +547,18 @@ export const TabSheet: React.FC<TabSheetProps> = ({
           }
         }
 
-        // 7. Playhead on Active Row
+        // 7. Playhead & Soft Trailing Wake on Active Row
         if (isActiveRow && playheadX >= laneLeft - 1 && playheadX <= laneRight + 2) {
+          const wakeWidth = 54;
+          const wakeLeft = Math.max(GUTTER_WIDTH, playheadX - wakeWidth);
+          if (playheadX > wakeLeft) {
+            const wakeGrad = ctx.createLinearGradient(wakeLeft, 0, playheadX, 0);
+            wakeGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
+            wakeGrad.addColorStop(1, c.playheadWake);
+            ctx.fillStyle = wakeGrad;
+            ctx.fillRect(wakeLeft, rowY, playheadX - wakeLeft, ROW_HEIGHT);
+          }
+
           ctx.save();
           ctx.shadowColor = c.accentGlow;
           ctx.shadowBlur = 9;
@@ -609,6 +652,13 @@ export const TabSheet: React.FC<TabSheetProps> = ({
             ctx.textAlign = "center";
           }
         }
+
+        // End row clip and stroke outer rounded card border
+        ctx.restore();
+        drawRoundedRect(ctx, 0.5, rowY + 0.5, canvasDims.width - 1, ROW_HEIGHT - 1, rowRadius);
+        ctx.strokeStyle = isActiveRow ? c.rowActiveBorder : c.rowBorder;
+        ctx.lineWidth = 1;
+        ctx.stroke();
       }
 
       ctx.restore();

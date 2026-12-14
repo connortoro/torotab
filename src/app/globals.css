@@ -1,25 +1,25 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ink-0: #0c100e;
-  --color-ink-1: #131916;
-  --color-ink-2: #1b231f;
-  --color-line: #26312b;
-  --color-line-2: #394840;
-  --color-fg-0: #f4f1ea;
-  --color-fg-1: #d5d1c8;
-  --color-fg-2: #9fa399;
-  --color-fg-3: #5c655e;
-  --color-amber: #4cc372;
-  --color-amber-hi: #6bd88d;
-  --color-accent-2: #e0a458;
-  --color-accent-2-hi: #efc07e;
-  --color-alert: #f2635c;
+  --color-ink-0: #12161e;
+  --color-ink-1: #191f2a;
+  --color-ink-2: #222938;
+  --color-line: #2b3446;
+  --color-line-2: #3d4961;
+  --color-fg-0: #eceff4;
+  --color-fg-1: #d8dee9;
+  --color-fg-2: #98a4b8;
+  --color-fg-3: #5c687e;
+  --color-amber: #88c0d0;
+  --color-amber-hi: #a3d3e0;
+  --color-accent-2: #a3be8c;
+  --color-accent-2-hi: #bad1a6;
+  --color-alert: #bf616a;
 }
 
 :root {
-  --theme-glow-1: rgba(76, 195, 114, 0.08);
-  --theme-glow-2: rgba(224, 164, 88, 0.07);
+  --theme-glow-1: rgba(136, 192, 208, 0.038);
+  --theme-glow-2: rgba(163, 190, 140, 0.022);
 }
 
 @theme inline {
@@ -50,10 +50,22 @@ body {
   overscroll-behavior-y: none;
 }
 
-/* Matte dyed paper surface — uniform across full page */
+/* Matte dyed paper surface with subtle theme-tinted ambient lighting */
 .paper-backdrop {
   position: relative;
   background-color: transparent;
+  background-image:
+    radial-gradient(
+      900px 460px at 50% -80px,
+      var(--theme-glow-1),
+      transparent 70%
+    ),
+    radial-gradient(
+      700px 420px at 85% 12%,
+      var(--theme-glow-2),
+      transparent 72%
+    );
+  background-attachment: fixed;
 }
 
 /* Tactile seamless paper grain across the viewport */
