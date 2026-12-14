@@ -1,5 +1,26 @@
 import { AcousticGuitarSynth } from "./acousticGuitar";
-import { TabSong, TabTrack } from "../tab/types";
+import { TabNote, TabSong, TabTrack } from "../tab/types";
+
+// Xs surrounding a picked note are incidental string contact. A fully
+// muted rake is louder, but its energy should not scale with string count.
+function deadStroke(notes: TabNote[], index: number) {
+  const note = notes[index];
+  let first = index;
+  while (first > 0 && notes[first - 1].startBeat === note.startBeat) first--;
+  let count = 0;
+  let mixed = false;
+  let lowest = note.stringIndex;
+  for (let i = first; i < notes.length && notes[i].startBeat === note.startBeat; i++) {
+    if (notes[i].isTiedContinuation) continue;
+    if (notes[i].isDead) count++;
+    else mixed = true;
+    lowest = Math.max(lowest, notes[i].stringIndex);
+  }
+  return {
+    level: (mixed ? 0.85 : 2.1) / Math.sqrt(count),
+    delay: (lowest - note.stringIndex) * 0.003,
+  };
+}
 
 interface TempoSegment {
   measureIndex: number;
@@ -23,6 +44,7 @@ export class TabPlaybackEngine {
   private totalSongSec = 0;
 
   private isPlaying = false;
+  private pendingStart: symbol | null = null;
   private tempoScale = 1.0;
   private metronomeEnabled = false;
   private loopEnabled = false;
@@ -146,7 +168,7 @@ export class TabPlaybackEngine {
   public setTrackIndex(trackIndex: number) {
     const beat = this.getCurrentBeat();
     this.trackIndex = trackIndex;
-    this.syncNoteCursor(beat);
+    this.seek(beat);
   }
 
   public setVolume(v: number) {
@@ -178,7 +200,7 @@ export class TabPlaybackEngine {
   }
 
   public getIsPlaying(): boolean {
-    return this.isPlaying;
+    return this.isPlaying || this.pendingStart !== null;
   }
 
   private getCurrentTrack(): TabTrack | null {
@@ -225,8 +247,18 @@ export class TabPlaybackEngine {
     this.nextMetronomeBeat = Math.ceil(clampedBeat);
   }
 
-  public play() {
-    if (!this.song || this.isPlaying) return;
+  public async play() {
+    if (!this.song || this.getIsPlaying()) return;
+    const request = this.pendingStart = Symbol();
+    try {
+      await this.synth.ready();
+    } catch (error) {
+      if (this.pendingStart !== request) return;
+      this.pendingStart = null;
+      throw error;
+    }
+    if (this.pendingStart !== request) return;
+    this.pendingStart = null;
     const ctx = this.synth.ensureContext();
 
     if (this.pausedSongSec >= this.totalSongSec - 0.01) {
@@ -245,6 +277,7 @@ export class TabPlaybackEngine {
   }
 
   public pause() {
+    this.pendingStart = null;
     if (!this.isPlaying) return;
     this.pausedSongSec = this.getCurrentSongSec();
     this.isPlaying = false;
@@ -260,11 +293,11 @@ export class TabPlaybackEngine {
     this.seek(0);
   }
 
-  public togglePlay() {
-    if (this.isPlaying) {
+  public async togglePlay() {
+    if (this.getIsPlaying()) {
       this.pause();
     } else {
-      this.play();
+      await this.play();
     }
   }
 
@@ -368,16 +401,15 @@ export class TabPlaybackEngine {
 
       if (when >= nowAudio - 0.05) {
         this.synth.pluck({
-          midi: note.midi,
+          midi: note.isDead ? track.tuningMidi[note.stringIndex] ?? note.midi : note.midi,
           time: when,
           durationSec,
-          velocity: note.velocity,
-          isDead: note.isDead,
+          velocity: note.velocity * (note.isGhost ? 0.55 : 1),
+          deadStroke: note.isDead ? deadStroke(notes, this.nextNoteIdx - 1) : undefined,
           isPalmMuted: note.isPalmMuted,
-          isHarmonic: note.isHarmonic,
+          electric: track.electric,
           isLegato: Boolean(note.legato),
           stringIndex: note.stringIndex,
-          hasBend: note.hasBend,
           bendPoints: note.bendPoints,
         });
       }

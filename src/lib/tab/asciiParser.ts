@@ -1,4 +1,5 @@
 import {
+  BendType,
   TabBendPoint,
   TabChord,
   TabMeasure,
@@ -248,6 +249,7 @@ export function parseAsciiTab(text: string, fileName?: string): TabSong {
             let slideOut: TabNote["slideOut"];
             let hasVibrato = false;
             let hasBend = false;
+            let bendType: BendType | undefined;
             let bendPoints: TabBendPoint[] | undefined;
 
             while (endCol < slice.length) {
@@ -307,6 +309,7 @@ export function parseAsciiTab(text: string, fileName?: string): TabSong {
                     endCol++;
                   }
                 }
+                bendType = hasRelease ? "bendRelease" : "bend";
                 bendPoints = hasRelease
                   ? [
                       { position: 0, semitones: 0 },
@@ -348,6 +351,7 @@ export function parseAsciiTab(text: string, fileName?: string): TabSong {
                   : undefined,
               slideOut,
               hasBend,
+              bendType,
               bendPoints,
               hasVibrato,
               velocity: 0.85,

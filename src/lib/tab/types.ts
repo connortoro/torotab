@@ -1,5 +1,14 @@
 export type LegatoType = "hammer" | "pull";
 
+export type BendType =
+  | "bend"
+  | "bendRelease"
+  | "release"
+  | "prebend"
+  | "prebendBend"
+  | "prebendRelease"
+  | "hold";
+
 export interface TabBendPoint {
   /** Normalized time position along the note's playback duration (0..1) */
   position: number;
@@ -30,6 +39,7 @@ export interface TabNote {
   legatoFromBeat?: number;
   slideOut?: "up" | "down" | "legato" | "shift";
   hasBend?: boolean;
+  bendType?: BendType;
   bendPoints?: TabBendPoint[];
   hasVibrato?: boolean;
   velocity: number;
@@ -54,6 +64,7 @@ export interface TabTrack {
   index: number;
   name: string;
   isPercussion: boolean;
+  electric?: boolean;
   /** MIDI note numbers from top (highest) string to bottom (lowest) string */
   tuningMidi: number[];
   /** Human-readable tuning labels (e.g. E, B, G, D, A, E or Eb, Bb, ...) */

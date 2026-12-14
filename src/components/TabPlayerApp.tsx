@@ -11,10 +11,21 @@ import {
   Upload,
 } from "lucide-react";
 import { TabPlaybackEngine } from "@/lib/audio/playbackEngine";
+import {
+  DEFAULT_SETTINGS,
+  PersistedTabSource,
+  SETTINGS_STORAGE_KEY,
+  clearLocalTabData,
+  loadLocalTabData,
+  loadSession,
+  loadSettings,
+  saveLocalTabData,
+  saveSession,
+  saveSettings,
+} from "@/lib/storage/localPrefs";
 import { StoredTabMeta } from "@/lib/storage/types";
 import {
   parseTabBytes,
-  parseTabFile,
   pickDefaultTrackIndex,
 } from "@/lib/tab/parser";
 import { TabSong } from "@/lib/tab/types";
@@ -284,7 +295,7 @@ export const TabPlayerApp: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [themeId, setThemeId] = useState<ThemeId>("nord");
+  const [themeId, setThemeId] = useState<ThemeId>(DEFAULT_SETTINGS.themeId);
   const theme = THEMES[themeId];
 
   const [song, setSong] = useState<TabSong | null>(null);
@@ -294,9 +305,11 @@ export const TabPlayerApp: React.FC = () => {
   const [currentMeasureIndex, setCurrentMeasureIndex] = useState(0);
 
   const [tempoScale, setTempoScale] = useState(1.0);
-  const [showFretboard, setShowFretboard] = useState(true);
-  const [leftHanded, setLeftHanded] = useState(false);
-  const [metronome, setMetronome] = useState(false);
+  const [showFretboard, setShowFretboard] = useState(
+    DEFAULT_SETTINGS.showFretboard
+  );
+  const [leftHanded, setLeftHanded] = useState(DEFAULT_SETTINGS.leftHanded);
+  const [metronome, setMetronome] = useState(DEFAULT_SETTINGS.metronome);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
@@ -310,29 +323,72 @@ export const TabPlayerApp: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [libraryRefreshKey, setLibraryRefreshKey] = useState(0);
 
+  const settingsHydratedRef = useRef(false);
+  const activeSourceRef = useRef<PersistedTabSource | null>(null);
+  const trackIndexRef = useRef(0);
+  const tempoScaleRef = useRef(1.0);
+  const lastBeatSaveAtRef = useRef(0);
+
+  const persistSession = useCallback(
+    (overrides?: {
+      source?: PersistedTabSource;
+      trackIndex?: number;
+      tempoScale?: number;
+      currentBeat?: number;
+    }) => {
+      const source = overrides?.source ?? activeSourceRef.current;
+      if (!source) return;
+      saveSession({
+        source,
+        trackIndex: overrides?.trackIndex ?? trackIndexRef.current,
+        tempoScale: overrides?.tempoScale ?? tempoScaleRef.current,
+        currentBeat: overrides?.currentBeat ?? engine.getCurrentBeat(),
+      });
+    },
+    [engine]
+  );
+
+  // Sync settings to localStorage whenever they change (after initial hydration)
   useEffect(() => {
-    setIsMac(
-      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
-    );
-    try {
-      if (window.localStorage.getItem("torotab:leftHanded") === "1") {
-        setLeftHanded(true);
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-  }, []);
+    if (!settingsHydratedRef.current) return;
+    saveSettings({
+      themeId,
+      showFretboard,
+      leftHanded,
+      metronome,
+    });
+  }, [themeId, showFretboard, leftHanded, metronome]);
+
+  // Keep settings synced across browser tabs
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== SETTINGS_STORAGE_KEY) return;
+      const next = loadSettings();
+      setThemeId(next.themeId);
+      setShowFretboard(next.showFretboard);
+      setLeftHanded(next.leftHanded);
+      setMetronome(next.metronome);
+      engine.setMetronome(next.metronome);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [engine]);
+
+  // Flush playhead position before reload / tab close
+  useEffect(() => {
+    const flush = () => {
+      persistSession({ currentBeat: engine.getCurrentBeat() });
+    };
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+    };
+  }, [engine, persistSession]);
 
   const toggleLeftHanded = useCallback(() => {
-    setLeftHanded((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem("torotab:leftHanded", next ? "1" : "0");
-      } catch {
-        // Ignore storage access errors
-      }
-      return next;
-    });
+    setLeftHanded((prev) => !prev);
   }, []);
 
   useEffect(() => {
@@ -345,18 +401,64 @@ export const TabPlayerApp: React.FC = () => {
   }, [song, trackIndex]);
 
   const applyLoadedSong = useCallback(
-    (loaded: TabSong) => {
-      const defaultIdx = pickDefaultTrackIndex(loaded);
-      engine.loadSong(loaded, defaultIdx);
-      engine.setTempoScale(1.0);
+    (
+      loaded: TabSong,
+      options?: {
+        trackIndex?: number;
+        tempoScale?: number;
+        currentBeat?: number;
+        scrollToTop?: boolean;
+      }
+    ) => {
+      const requestedTrack = options?.trackIndex;
+      const validTrack =
+        typeof requestedTrack === "number" &&
+        Number.isInteger(requestedTrack) &&
+        requestedTrack >= 0 &&
+        requestedTrack < loaded.tracks.length &&
+        !loaded.tracks[requestedTrack]?.isPercussion
+          ? requestedTrack
+          : pickDefaultTrackIndex(loaded);
+
+      const nextTempo =
+        typeof options?.tempoScale === "number" &&
+        Number.isFinite(options.tempoScale)
+          ? Math.round(Math.max(0.25, Math.min(1.5, options.tempoScale)) * 100) /
+            100
+          : 1.0;
+
+      const nextBeat =
+        typeof options?.currentBeat === "number" &&
+        Number.isFinite(options.currentBeat)
+          ? Math.max(0, Math.min(loaded.totalBeats, options.currentBeat))
+          : 0;
+
+      engine.loadSong(loaded, validTrack);
+      engine.setTempoScale(nextTempo);
+      if (nextBeat > 0) {
+        engine.seek(nextBeat);
+      }
+
+      trackIndexRef.current = validTrack;
+      tempoScaleRef.current = nextTempo;
+
       setSong(loaded);
-      setTrackIndex(defaultIdx);
-      setTempoScale(1.0);
+      setTrackIndex(validTrack);
+      setTempoScale(nextTempo);
       setIsPlaying(false);
-      setCurrentBeat(0);
-      setCurrentMeasureIndex(0);
+      setCurrentBeat(nextBeat);
+      setCurrentMeasureIndex(engine.getMeasureAtBeat(nextBeat));
       setError(null);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+
+      if (options?.scrollToTop !== false) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+
+      return {
+        trackIndex: validTrack,
+        tempoScale: nextTempo,
+        currentBeat: nextBeat,
+      };
     },
     [engine]
   );
@@ -372,9 +474,17 @@ export const TabPlayerApp: React.FC = () => {
         if (!res.ok) throw new Error("Failed to load tab from library.");
         const buf = await res.arrayBuffer();
         const parsed = await parseTabBytes(new Uint8Array(buf), tab.fileName);
-        applyLoadedSong(parsed);
+        const applied = applyLoadedSong(parsed);
         setLoadedFile(null);
         setSavedTabId(tab.id);
+        const source: PersistedTabSource = {
+          kind: "library",
+          tabId: tab.id,
+          fileName: tab.fileName,
+        };
+        activeSourceRef.current = source;
+        clearLocalTabData();
+        persistSession({ source, ...applied });
       } catch (err) {
         setError(
           err instanceof Error ? err.message : "Failed to load tab from library."
@@ -383,7 +493,7 @@ export const TabPlayerApp: React.FC = () => {
         setIsLoading(false);
       }
     },
-    [applyLoadedSong]
+    [applyLoadedSong, persistSession]
   );
 
   const loadSampleTab = useCallback(async () => {
@@ -408,9 +518,17 @@ export const TabPlayerApp: React.FC = () => {
               new Uint8Array(buf),
               initial.fileName
             );
-            applyLoadedSong(parsed);
+            const applied = applyLoadedSong(parsed);
             setLoadedFile(null);
             setSavedTabId(initial.id);
+            const source: PersistedTabSource = {
+              kind: "library",
+              tabId: initial.id,
+              fileName: initial.fileName,
+            };
+            activeSourceRef.current = source;
+            clearLocalTabData();
+            persistSession({ source, ...applied });
             return;
           }
         }
@@ -420,9 +538,13 @@ export const TabPlayerApp: React.FC = () => {
       if (!res.ok) throw new Error("Sample tab file not found.");
       const buf = await res.arrayBuffer();
       const parsed = await parseTabBytes(new Uint8Array(buf), "canon.gp");
-      applyLoadedSong(parsed);
+      const applied = applyLoadedSong(parsed);
       setLoadedFile(null);
       setSavedTabId(null);
+      const source: PersistedTabSource = { kind: "sample" };
+      activeSourceRef.current = source;
+      clearLocalTabData();
+      persistSession({ source, ...applied });
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to load sample tab."
@@ -430,21 +552,143 @@ export const TabPlayerApp: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [applyLoadedSong]);
+  }, [applyLoadedSong, persistSession]);
 
+  // Initial mount: hydrate settings and restore previously open tab (or fallback to sample)
   useEffect(() => {
-    void loadSampleTab();
+    let cancelled = false;
+
+    setIsMac(
+      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+    );
+
+    const savedSettings = loadSettings();
+    setThemeId(savedSettings.themeId);
+    setShowFretboard(savedSettings.showFretboard);
+    setLeftHanded(savedSettings.leftHanded);
+    setMetronome(savedSettings.metronome);
+    engine.setMetronome(savedSettings.metronome);
+    settingsHydratedRef.current = true;
+
+    const restoreInitialTab = async () => {
+      const session = loadSession();
+      if (session) {
+        setIsLoading(true);
+        setError(null);
+        setUploadNotice(null);
+        try {
+          if (session.source.kind === "library") {
+            const res = await fetch(
+              `/api/tabs/${encodeURIComponent(session.source.tabId)}`
+            );
+            if (res.ok) {
+              const buf = await res.arrayBuffer();
+              if (cancelled) return;
+              const headerName = res.headers.get("X-Tab-Filename");
+              const fileName =
+                session.source.fileName ||
+                (headerName ? decodeURIComponent(headerName) : "tab.gp");
+              const parsed = await parseTabBytes(new Uint8Array(buf), fileName);
+              if (cancelled) return;
+              const applied = applyLoadedSong(parsed, {
+                trackIndex: session.trackIndex,
+                tempoScale: session.tempoScale,
+                currentBeat: session.currentBeat,
+                scrollToTop: false,
+              });
+              setLoadedFile(null);
+              setSavedTabId(session.source.tabId);
+              const source: PersistedTabSource = {
+                kind: "library",
+                tabId: session.source.tabId,
+                fileName,
+              };
+              activeSourceRef.current = source;
+              persistSession({ source, ...applied });
+              setIsLoading(false);
+              return;
+            }
+          } else if (session.source.kind === "local") {
+            const localData = loadLocalTabData();
+            if (localData && localData.fileName === session.source.fileName) {
+              const parsed = await parseTabBytes(
+                localData.bytes,
+                localData.fileName
+              );
+              if (cancelled) return;
+              const restoredFile = new File(
+                [new Uint8Array(localData.bytes)],
+                localData.fileName,
+                { type: localData.mimeType }
+              );
+              const applied = applyLoadedSong(parsed, {
+                trackIndex: session.trackIndex,
+                tempoScale: session.tempoScale,
+                currentBeat: session.currentBeat,
+                scrollToTop: false,
+              });
+              setLoadedFile(restoredFile);
+              setSavedTabId(null);
+              const source: PersistedTabSource = {
+                kind: "local",
+                fileName: localData.fileName,
+                mimeType: localData.mimeType,
+              };
+              activeSourceRef.current = source;
+              persistSession({ source, ...applied });
+              setIsLoading(false);
+              return;
+            }
+          } else if (session.source.kind === "sample") {
+            const res = await fetch("/samples/canon.gp");
+            if (res.ok) {
+              const buf = await res.arrayBuffer();
+              if (cancelled) return;
+              const parsed = await parseTabBytes(
+                new Uint8Array(buf),
+                "canon.gp"
+              );
+              if (cancelled) return;
+              const applied = applyLoadedSong(parsed, {
+                trackIndex: session.trackIndex,
+                tempoScale: session.tempoScale,
+                currentBeat: session.currentBeat,
+                scrollToTop: false,
+              });
+              setLoadedFile(null);
+              setSavedTabId(null);
+              const source: PersistedTabSource = { kind: "sample" };
+              activeSourceRef.current = source;
+              persistSession({ source, ...applied });
+              setIsLoading(false);
+              return;
+            }
+          }
+        } catch {
+          // Saved tab could not be restored; fall through to default sample tab
+        }
+      }
+
+      if (!cancelled) {
+        await loadSampleTab();
+      }
+    };
+
+    void restoreInitialTab();
+
     return () => {
+      cancelled = true;
       engine.destroy();
     };
-  }, [engine, loadSampleTab]);
+  }, [applyLoadedSong, engine, loadSampleTab, persistSession]);
 
   useEffect(() => {
     engine.setOnEnded(() => {
       setIsPlaying(false);
+      persistSession({ currentBeat: engine.getCurrentBeat() });
     });
     return () => engine.setOnEnded(null);
-  }, [engine]);
+  }, [engine, persistSession]);
 
   const handleFile = useCallback(
     async (file: File) => {
@@ -452,10 +696,19 @@ export const TabPlayerApp: React.FC = () => {
       setError(null);
       setUploadNotice(null);
       try {
-        const parsed = await parseTabFile(file);
-        applyLoadedSong(parsed);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const parsed = await parseTabBytes(bytes, file.name);
+        const applied = applyLoadedSong(parsed);
         setLoadedFile(file);
         setSavedTabId(null);
+        const source: PersistedTabSource = {
+          kind: "local",
+          fileName: file.name,
+          mimeType: file.type || "application/octet-stream",
+        };
+        activeSourceRef.current = source;
+        saveLocalTabData(file.name, file.type, bytes);
+        persistSession({ source, ...applied });
       } catch (err) {
         setError(
           err instanceof Error ? err.message : "Could not parse tab file."
@@ -464,7 +717,7 @@ export const TabPlayerApp: React.FC = () => {
         setIsLoading(false);
       }
     },
-    [applyLoadedSong]
+    [applyLoadedSong, persistSession]
   );
 
   const handleUploadCurrent = useCallback(async () => {
@@ -490,12 +743,20 @@ export const TabPlayerApp: React.FC = () => {
       setLoadedFile(null);
       setLibraryRefreshKey((k) => k + 1);
       setUploadNotice(data.alreadyExists ? "Already saved" : "Saved");
+      const source: PersistedTabSource = {
+        kind: "library",
+        tabId: data.tab.id,
+        fileName: data.tab.fileName ?? loadedFile.name,
+      };
+      activeSourceRef.current = source;
+      clearLocalTabData();
+      persistSession({ source });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to upload tab.");
     } finally {
       setIsUploading(false);
     }
-  }, [isUploading, loadedFile, song]);
+  }, [isUploading, loadedFile, persistSession, song]);
 
   const openPicker = useCallback(() => {
     fileInputRef.current?.click();
@@ -503,42 +764,55 @@ export const TabPlayerApp: React.FC = () => {
 
   const togglePlay = useCallback(() => {
     if (!song) return;
-    engine.togglePlay();
-    setIsPlaying(engine.getIsPlaying());
-  }, [engine, song]);
+    void engine.togglePlay().catch(() => {
+      setIsPlaying(false);
+      setError("Couldn’t load the guitar sounds. Press play to retry.");
+    });
+    const playing = engine.getIsPlaying();
+    setIsPlaying(playing);
+    if (!playing) {
+      persistSession({ currentBeat: engine.getCurrentBeat() });
+    }
+  }, [engine, persistSession, song]);
 
   const restart = useCallback(() => {
     if (!song) return;
     engine.seek(0);
     setCurrentBeat(0);
     setCurrentMeasureIndex(0);
+    persistSession({ currentBeat: 0 });
     window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [engine, song]);
+  }, [engine, persistSession, song]);
 
   const handleSeek = useCallback(
     (beat: number) => {
       engine.seek(beat);
       setCurrentBeat(beat);
       setCurrentMeasureIndex(engine.getMeasureAtBeat(beat));
+      persistSession({ currentBeat: beat });
     },
-    [engine]
+    [engine, persistSession]
   );
 
   const updateTempoScale = useCallback(
     (next: number) => {
       const clamped = Math.round(Math.max(0.25, Math.min(1.5, next)) * 100) / 100;
+      tempoScaleRef.current = clamped;
       setTempoScale(clamped);
       engine.setTempoScale(clamped);
+      persistSession({ tempoScale: clamped });
     },
-    [engine]
+    [engine, persistSession]
   );
 
   const handleTrackChange = useCallback(
     (nextIdx: number) => {
+      trackIndexRef.current = nextIdx;
       setTrackIndex(nextIdx);
       engine.setTrackIndex(nextIdx);
+      persistSession({ trackIndex: nextIdx });
     },
-    [engine]
+    [engine, persistSession]
   );
 
   const toggleMetronome = useCallback(() => {
@@ -553,8 +827,13 @@ export const TabPlayerApp: React.FC = () => {
     (beat: number, measureIdx: number) => {
       setCurrentBeat(beat);
       setCurrentMeasureIndex(measureIdx);
+      const now = Date.now();
+      if (now - lastBeatSaveAtRef.current >= 1000) {
+        lastBeatSaveAtRef.current = now;
+        persistSession({ currentBeat: beat });
+      }
     },
-    []
+    [persistSession]
   );
 
   // Keyboard shortcuts
@@ -681,38 +960,26 @@ export const TabPlayerApp: React.FC = () => {
 
       {/* Naturally scrolling page content (header + centered title scroll away as you read) */}
       <div className="relative z-10 mx-auto w-full max-w-[1280px] px-4 pt-6 pb-32 sm:px-8 sm:pt-8 lg:px-12">
-        {/* TOP NAV (scrolls away cleanly): Search + Logo on left, Upload & Load buttons on right */}
+        {/* TOP NAV (scrolls away cleanly): Logo on left, Upload, Search & Load buttons on right */}
         <header className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setSearchOpen(true)}
-              aria-label="Search saved tabs"
-              title={`Search tabs (${isMac ? "⌘K" : "Ctrl K"})`}
-              className="paper-card grid h-9 w-9 place-items-center rounded-lg bg-ink-1 text-fg-1 ring-1 ring-inset ring-line transition-colors duration-150 hover:bg-ink-2 hover:text-fg-0 hover:ring-line-2 active:translate-y-px cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
-            >
-              <Search className="h-4 w-4" strokeWidth={2} />
-            </button>
-
-            <a
-              href="#top"
-              onClick={(e) => {
-                e.preventDefault();
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-              className="group flex items-center gap-2.5 rounded-lg py-1 pr-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
-            >
-              <div className="paper-card grid h-9 w-9 place-items-center rounded-lg bg-ink-1 ring-1 ring-inset ring-line transition-colors duration-150 group-hover:ring-line-2">
-                <BrandGlyph
-                  accent={theme.css.accent}
-                  accent2={theme.css.accent2}
-                />
-              </div>
-              <span className="font-mono text-[14px] font-semibold tracking-tight text-fg-0">
-                torotab
-              </span>
-            </a>
-          </div>
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            className="group flex items-center gap-2.5 rounded-lg py-1 pr-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+          >
+            <div className="paper-card grid h-9 w-9 place-items-center rounded-lg bg-ink-1 ring-1 ring-inset ring-line transition-colors duration-150 group-hover:ring-line-2">
+              <BrandGlyph
+                accent={theme.css.accent}
+                accent2={theme.css.accent2}
+              />
+            </div>
+            <span className="font-mono text-[14px] font-semibold tracking-tight text-fg-0">
+              torotab
+            </span>
+          </a>
 
           <div className="flex items-center gap-2">
             {/* Persist currently loaded local tab to library */}
@@ -742,6 +1009,17 @@ export const TabPlayerApp: React.FC = () => {
                 {uploadNotice}
               </span>
             )}
+
+            {/* Search saved tabs */}
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search saved tabs"
+              title={`Search tabs (${isMac ? "⌘K" : "Ctrl K"})`}
+              className="grid h-9 w-9 place-items-center rounded-md border border-line bg-ink-1 text-fg-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.35)] transition-all duration-150 hover:border-line-2 hover:bg-ink-2 hover:text-fg-0 active:translate-y-px cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+            >
+              <Search className="h-4 w-4" strokeWidth={2} />
+            </button>
 
             {/* Crisp machined Load Tab button */}
             <button

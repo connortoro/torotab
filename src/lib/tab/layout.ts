@@ -51,7 +51,8 @@ const SINGLE_DIGIT_HALF_W = 9.5;
 const TWO_DIGIT_HALF_W = 11.5;
 const NOTE_GAP_PX = 5;
 const LEGATO_MIN_GAP_PX = 7;
-const BEND_EXTRA_PX = 12;
+const BEND_EXTRA_PX = 20;
+const BEND_RELEASE_EXTRA_PX = 28;
 const SLIDE_EXTRA_PX = 9;
 const MIN_FONT_SCALE = 0.62;
 
@@ -81,7 +82,12 @@ function buildMeasureMetric(
     const halfWidth = isTwoDigit ? TWO_DIGIT_HALF_W : SINGLE_DIGIT_HALF_W;
     let rightExtra = 0;
     if (n.hasBend && !n.isDead) {
-      rightExtra = Math.max(rightExtra, BEND_EXTRA_PX);
+      const needsReleaseRoom =
+        n.bendType === "bendRelease" || n.bendType === "prebendRelease";
+      rightExtra = Math.max(
+        rightExtra,
+        needsReleaseRoom ? BEND_RELEASE_EXTRA_PX : BEND_EXTRA_PX
+      );
     }
     if (n.slideOut && !n.isDead) {
       rightExtra = Math.max(rightExtra, SLIDE_EXTRA_PX);

@@ -9,7 +9,7 @@ import {
   rowBeatToX,
   rowXToBeat,
 } from "@/lib/tab/layout";
-import { TabSong, TabTrack } from "@/lib/tab/types";
+import { BendType, TabNote, TabSong, TabTrack } from "@/lib/tab/types";
 import { TabTheme } from "@/lib/theme";
 
 interface TabSheetProps {
@@ -54,6 +54,204 @@ function drawRoundedRect(
   ctx.lineTo(x, y + radius);
   ctx.quadraticCurveTo(x, y, x + radius, y);
   ctx.closePath();
+}
+
+function getBendPeakSemitones(note: TabNote): number {
+  if (note.bendPoints && note.bendPoints.length > 0) {
+    let peak = 0;
+    for (let i = 0; i < note.bendPoints.length; i++) {
+      if (note.bendPoints[i].semitones > peak) {
+        peak = note.bendPoints[i].semitones;
+      }
+    }
+    if (peak > 0.05) return peak;
+  }
+  return 2;
+}
+
+function formatBendAmount(semitones: number): string {
+  const quarterSteps = Math.max(1, Math.round(semitones * 2));
+  switch (quarterSteps) {
+    case 1:
+      return "¼";
+    case 2:
+      return "½";
+    case 3:
+      return "¾";
+    case 4:
+      return "full";
+    case 5:
+      return "1¼";
+    case 6:
+      return "1½";
+    case 7:
+      return "1¾";
+    case 8:
+      return "2";
+    default: {
+      const steps = quarterSteps / 4;
+      return Number.isInteger(steps) ? String(steps) : steps.toFixed(1);
+    }
+  }
+}
+
+function resolveVisualBendType(note: TabNote): BendType {
+  if (note.bendType) return note.bendType;
+  const pts = note.bendPoints;
+  if (pts && pts.length >= 2) {
+    const first = pts[0].semitones;
+    const last = pts[pts.length - 1].semitones;
+    const peak = getBendPeakSemitones(note);
+    if (first > 0.05) {
+      return last < first - 0.05 ? "prebendRelease" : "prebend";
+    }
+    if (peak > 0.05 && last < peak - 0.05) {
+      return "bendRelease";
+    }
+  }
+  return "bend";
+}
+
+function drawBendArrowhead(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  direction: "up" | "down"
+) {
+  const halfW = 3.2;
+  const len = 5;
+  ctx.beginPath();
+  if (direction === "up") {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - halfW, y + len);
+    ctx.lineTo(x + halfW, y + len);
+  } else {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - halfW, y - len);
+    ctx.lineTo(x + halfW, y - len);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawBendNotation(
+  ctx: CanvasRenderingContext2D,
+  note: TabNote,
+  nx: number,
+  ny: number,
+  pillW: number,
+  rowY: number,
+  rowBg: string,
+  fontScale: number,
+  color: string,
+  sansFont: string
+) {
+  const bendType = resolveVisualBendType(note);
+  if (bendType === "hold") return;
+
+  const scale = Math.max(0.72, fontScale);
+  const startX = nx + pillW / 2 + 1.5;
+  const lift = Math.round(21 * scale);
+  const tipY = Math.max(rowY + 20, ny - lift);
+
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.4;
+  ctx.lineCap = "round";
+
+  let labelX = startX + 10 * scale;
+  let showLabel = true;
+
+  if (bendType === "bend" || bendType === "prebendBend") {
+    const tipX = startX + 10.5 * scale;
+    ctx.beginPath();
+    ctx.moveTo(startX, ny + 1);
+    ctx.quadraticCurveTo(tipX, ny + 1, tipX, tipY + 3.5);
+    ctx.stroke();
+    drawBendArrowhead(ctx, tipX, tipY, "up");
+    labelX = tipX;
+  } else if (bendType === "bendRelease") {
+    const peakX = startX + 9.5 * scale;
+    const endX = peakX + 10 * scale;
+
+    // Upward bend curve
+    ctx.beginPath();
+    ctx.moveTo(startX, ny + 1);
+    ctx.quadraticCurveTo(peakX, ny + 1, peakX, tipY + 3.5);
+    ctx.stroke();
+    drawBendArrowhead(ctx, peakX, tipY, "up");
+
+    // Downward release curve
+    ctx.beginPath();
+    ctx.moveTo(peakX + 2, tipY + 2.5);
+    ctx.quadraticCurveTo(endX, tipY + 2.5, endX, ny - 2.5);
+    ctx.stroke();
+    drawBendArrowhead(ctx, endX, ny + 1, "down");
+
+    labelX = peakX + 2;
+  } else if (bendType === "prebend") {
+    const x = startX + 5.5 * scale;
+    ctx.beginPath();
+    ctx.moveTo(x, ny + 1);
+    ctx.lineTo(x, tipY + 3.5);
+    ctx.stroke();
+    drawBendArrowhead(ctx, x, tipY, "up");
+    labelX = x;
+  } else if (bendType === "prebendRelease") {
+    const x = startX + 5 * scale;
+    const endX = x + 10.5 * scale;
+
+    // Straight pre-bend up
+    ctx.beginPath();
+    ctx.moveTo(x, ny + 1);
+    ctx.lineTo(x, tipY + 3.5);
+    ctx.stroke();
+    drawBendArrowhead(ctx, x, tipY, "up");
+
+    // Curved release down
+    ctx.beginPath();
+    ctx.moveTo(x + 2, tipY + 2.5);
+    ctx.quadraticCurveTo(endX, tipY + 2.5, endX, ny - 2.5);
+    ctx.stroke();
+    drawBendArrowhead(ctx, endX, ny + 1, "down");
+
+    labelX = x + 2;
+  } else if (bendType === "release") {
+    const endX = startX + 10 * scale;
+    ctx.beginPath();
+    ctx.moveTo(startX, tipY + 3);
+    ctx.quadraticCurveTo(endX, tipY + 3, endX, ny - 2.5);
+    ctx.stroke();
+    drawBendArrowhead(ctx, endX, ny + 1, "down");
+    // Tied continuation release doesn't need to repeat the bend amount
+    showLabel = !note.isTiedContinuation;
+    labelX = startX + 2;
+  }
+
+  if (showLabel) {
+    const amountLabel = formatBendAmount(getBendPeakSemitones(note));
+    const labelFontSize = Math.round(10.5 * Math.max(0.85, scale) * 2) / 2;
+    ctx.font = `700 ${labelFontSize}px ${sansFont}`;
+    const textW = ctx.measureText(amountLabel).width;
+    const boxW = textW + 6;
+    const boxH = 12;
+
+    const drawX = labelX;
+    const drawY = Math.max(rowY + 11, tipY - 6.5);
+
+    // Subtle row-background knockout so string lines behind the label never strike through it
+    ctx.fillStyle = rowBg;
+    drawRoundedRect(ctx, drawX - boxW / 2, drawY - boxH / 2, boxW, boxH, 3);
+    ctx.fill();
+
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(amountLabel, drawX, drawY + 0.5);
+  }
+
+  ctx.restore();
 }
 
 /**
@@ -641,15 +839,24 @@ export const TabSheet: React.FC<TabSheetProps> = ({
           }
 
           if (n.hasBend && !n.isDead) {
-            ctx.font = `600 8px ${monoFont}`;
-            ctx.textAlign = "left";
-            ctx.fillStyle = isHit
-              ? c.accent
-              : isPast
-                ? c.slurPast
-                : c.slurUpcoming;
-            ctx.fillText("b1", nx + pillW / 2 + 1, ny - 6);
-            ctx.textAlign = "center";
+            const bendColor =
+              isHit || isRinging
+                ? c.accent
+                : isPast
+                  ? c.slurPast
+                  : c.accent2;
+            drawBendNotation(
+              ctx,
+              n,
+              nx,
+              ny,
+              pillW,
+              rowY,
+              isActiveRow ? c.rowActiveBg : c.rowBg,
+              fontScale,
+              bendColor,
+              sansFont
+            );
           }
         }
 
