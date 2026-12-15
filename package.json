@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "test": "node --test scripts/playback.test.mjs",
     "lint": "next lint",
     "tabs:sync-blob": "node --env-file=.env.local scripts/sync-to-blob.mjs"
   },
@@ -22,6 +23,7 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "jiti": "^2.7.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0"
   }

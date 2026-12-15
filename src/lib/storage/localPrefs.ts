@@ -1,3 +1,5 @@
+import type { TabSong, TabTrack } from "../tab/types";
+import type { GuitarTone } from "../tab/instruments";
 import { THEMES, ThemeId } from "@/lib/theme";
 
 export const SETTINGS_STORAGE_KEY = "torotab:settings:v1";
@@ -267,5 +269,31 @@ export function clearLocalTabData(): void {
     storage.removeItem(LOCAL_TAB_DATA_STORAGE_KEY);
   } catch {
     // Ignore storage errors
+  }
+}
+
+// Keep overrides with the score and part, even when switching library tabs.
+function toneKey(song: TabSong, track: TabTrack) {
+  return "torotab:tone:v1:" + JSON.stringify([
+    song.fileName, song.artist, song.title, track.index, track.name,
+  ]);
+}
+
+export function loadTone(song: TabSong, track: TabTrack): GuitarTone | undefined {
+  try {
+    const value = getStorage()?.getItem(toneKey(song, track));
+    if (value === "acoustic" || value === "electric" || value === "drive") return value;
+  } catch {
+    // Use the score's instrument if storage is unavailable.
+  }
+}
+
+export function saveTone(song: TabSong, track: TabTrack, value?: GuitarTone) {
+  try {
+    const key = toneKey(song, track);
+    if (value) getStorage()?.setItem(key, value);
+    else getStorage()?.removeItem(key);
+  } catch {
+    // The in-memory selection still works without storage.
   }
 }

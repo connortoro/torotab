@@ -27,6 +27,8 @@ export interface TabNote {
   tiedDurationBeats?: number;
   /** 0 = highest string (top line), N-1 = lowest string (bottom line) */
   stringIndex: number;
+  /** Staff and string within a track. Null for notation with no physical string. */
+  stringKey?: string | null;
   fret: number;
   midi: number;
   isDead: boolean;
@@ -42,6 +44,10 @@ export interface TabNote {
   bendType?: BendType;
   bendPoints?: TabBendPoint[];
   hasVibrato?: boolean;
+  slideSemitones?: number;
+  letRing?: boolean;
+  staccato?: boolean;
+  brushDelayBeats?: number;
   velocity: number;
 }
 
@@ -64,7 +70,8 @@ export interface TabTrack {
   index: number;
   name: string;
   isPercussion: boolean;
-  electric?: boolean;
+  program?: number;
+  hasStrings?: boolean;
   /** MIDI note numbers from top (highest) string to bottom (lowest) string */
   tuningMidi: number[];
   /** Human-readable tuning labels (e.g. E, B, G, D, A, E or Eb, Bb, ...) */

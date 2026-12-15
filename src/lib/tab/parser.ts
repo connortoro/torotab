@@ -1,3 +1,4 @@
+import { instrumentFor, isGuitar } from "./instruments";
 import * as alphaTab from "@coderline/alphatab";
 import { parseAsciiTab } from "./asciiParser";
 import {
@@ -273,76 +274,89 @@ function normalizeAlphaTabScore(
 
     let noteCounter = 0;
 
-    for (let barIdx = 0; barIdx < staff.bars.length; barIdx++) {
-      const bar = staff.bars[barIdx];
-      const measure = measures[barIdx];
-      if (!measure) continue;
+    for (const part of track.staves) {
+      for (let barIdx = 0; barIdx < part.bars.length; barIdx++) {
+        const bar = part.bars[barIdx];
+        const measure = measures[barIdx];
+        if (!measure) continue;
 
-      for (const voice of bar.voices) {
-        if (voice.isEmpty) continue;
+        for (const voice of bar.voices) {
+          if (voice.isEmpty) continue;
 
-        for (const beat of voice.beats) {
-          const beatStart = beat.absolutePlaybackStart / TICKS_PER_BEAT;
-          const beatDuration = Math.max(
-            0.0625,
-            beat.playbackDuration / TICKS_PER_BEAT
-          );
-
-          if (beat.chord?.name) {
-            const key = `${beatStart.toFixed(3)}:${beat.chord.name}`;
-            if (!seenChordKey.has(key)) {
-              seenChordKey.add(key);
-              chords.push({ beat: beatStart, name: beat.chord.name });
-            }
-          }
-
-          if (beat.isRest || beat.notes.length === 0) continue;
-
-          for (const n of beat.notes) {
-            // alphaTab strings are 1-based from lowest string (1) to highest string (numStrings)
-            const stringIndex = Math.max(
-              0,
-              Math.min(numStrings - 1, numStrings - n.string)
+          for (const beat of voice.beats) {
+            const beatStart = beat.absolutePlaybackStart / TICKS_PER_BEAT;
+            const beatDuration = Math.max(
+              0.0625,
+              beat.playbackDuration / TICKS_PER_BEAT
             );
-            const openMidi = rawTuning[stringIndex] ?? 40;
-            const fret = Math.max(0, n.fret);
-            const midi = n.realValue > 0 ? n.realValue : openMidi + capo + fret;
 
-            let legato: LegatoType | undefined;
-            let legatoFromBeat: number | undefined;
-            if (n.hammerPullOrigin) {
-              legato =
-                n.fret >= n.hammerPullOrigin.fret ? "hammer" : "pull";
-              legatoFromBeat =
-                n.hammerPullOrigin.beat.absolutePlaybackStart / TICKS_PER_BEAT;
+            if (beat.chord?.name) {
+              const key = `${beatStart.toFixed(3)}:${beat.chord.name}`;
+              if (!seenChordKey.has(key)) {
+                seenChordKey.add(key);
+                chords.push({ beat: beatStart, name: beat.chord.name });
+              }
             }
 
-            const { hasBend, bendType, bendPoints, tiedDurationBeats } =
-              extractNoteBendAndTie(n, beatDuration);
+            if (beat.isRest || beat.notes.length === 0) continue;
 
-            notes.push({
-              id: `t${track.index}-n${noteCounter++}`,
-              measureIndex: barIdx,
-              startBeat: beatStart,
-              durationBeats: beatDuration,
-              tiedDurationBeats,
-              stringIndex,
-              fret,
-              midi,
-              isDead: Boolean(n.isDead),
-              isGhost: Boolean(n.isGhost),
-              isHarmonic: n.harmonicType !== 0,
-              isPalmMuted: Boolean(n.isPalmMute),
-              isTiedContinuation: Boolean(n.isTieDestination),
-              legato,
-              legatoFromBeat,
-              slideOut: mapSlideOut(n.slideOutType),
-              hasBend,
-              bendType,
-              bendPoints,
-              hasVibrato: n.vibrato !== 0,
-              velocity: velocityFromDynamic(n.dynamics),
-            });
+            const brushed = beat.brushType && beat.notes.length > 1
+              ? beat.notes.filter(n => !n.isTieDestination).sort((a, b) =>
+                  beat.brushType % 2 ? b.string - a.string : a.string - b.string)
+              : [];
+            for (const n of beat.notes) {
+              // alphaTab strings are 1-based from lowest string (1) to highest string (numStrings)
+              const stringIndex = Math.max(
+                0,
+                Math.min(numStrings - 1, numStrings - (Number.isFinite(n.string) ? n.string : 1))
+              );
+              const openMidi = rawTuning[stringIndex] ?? 40;
+              const fret = Math.max(0, n.fret || 0);
+              const midi = n.realValue > 0 ? n.realValue : openMidi + capo + fret;
+
+              let legato: LegatoType | undefined;
+              let legatoFromBeat: number | undefined;
+              if (n.hammerPullOrigin) {
+                legato =
+                  n.fret >= n.hammerPullOrigin.fret ? "hammer" : "pull";
+                legatoFromBeat =
+                  n.hammerPullOrigin.beat.absolutePlaybackStart / TICKS_PER_BEAT;
+              }
+
+              const { hasBend, bendType, bendPoints, tiedDurationBeats } =
+                extractNoteBendAndTie(n, beatDuration);
+
+              notes.push({
+                id: `t${track.index}-n${noteCounter++}`,
+                measureIndex: barIdx,
+                startBeat: beatStart,
+                durationBeats: beatDuration,
+                tiedDurationBeats,
+                stringIndex,
+                stringKey: n.isStringed ? `${part.index}:${n.string}` : null,
+                fret,
+                midi,
+                isDead: Boolean(n.isDead),
+                isGhost: Boolean(n.isGhost),
+                isHarmonic: n.harmonicType !== 0,
+                isPalmMuted: Boolean(n.isPalmMute),
+                isTiedContinuation: Boolean(n.isTieDestination),
+                legato,
+                legatoFromBeat,
+                slideOut: mapSlideOut(n.slideOutType),
+                hasBend,
+                bendType,
+                bendPoints,
+                hasVibrato: n.vibrato !== 0 || beat.vibrato !== 0,
+                slideSemitones: n.slideTarget ? n.slideTarget.realValue - midi : undefined,
+                staccato: n.isStaccato,
+                letRing: n.isLetRing,
+                brushDelayBeats: brushed.length > 1
+                  ? beat.brushDuration / TICKS_PER_BEAT * Math.max(0, brushed.indexOf(n)) / (brushed.length - 1)
+                  : undefined,
+                velocity: velocityFromDynamic(n.dynamics),
+              });
+            }
           }
         }
       }
@@ -357,7 +371,8 @@ function normalizeAlphaTabScore(
       index: track.index,
       name: track.name?.trim() || `Track ${track.index + 1}`,
       isPercussion,
-      electric: track.playbackInfo.program >= 26 && track.playbackInfo.program <= 31,
+      program: track.playbackInfo.program,
+      hasStrings: Boolean(staff.stringTuning?.tunings.length),
       tuningMidi: rawTuning,
       tuningNames,
       capo,
@@ -424,6 +439,9 @@ export async function parseTabFile(file: File): Promise<TabSong> {
  * Returns the index of the best default guitar (non-percussion) track.
  */
 export function pickDefaultTrackIndex(song: TabSong): number {
+  const guitar = song.tracks.findIndex(t => isGuitar(instrumentFor(t)) && t.notes.length > 0);
+  if (guitar !== -1) return guitar;
+
   const sixString = song.tracks.findIndex(
     (t) => !t.isPercussion && t.tuningMidi.length === 6 && t.notes.length > 0
   );

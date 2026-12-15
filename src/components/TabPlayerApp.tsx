@@ -10,7 +10,7 @@ import {
   Search,
   Upload,
 } from "lucide-react";
-import { TabPlaybackEngine } from "@/lib/audio/playbackEngine";
+import { DEFAULT_BACKING, TabPlaybackEngine } from "@/lib/audio/playbackEngine";
 import {
   DEFAULT_SETTINGS,
   PersistedTabSource,
@@ -18,6 +18,8 @@ import {
   clearLocalTabData,
   loadLocalTabData,
   loadSession,
+  loadTone,
+  saveTone,
   loadSettings,
   saveLocalTabData,
   saveSession,
@@ -28,6 +30,7 @@ import {
   parseTabBytes,
   pickDefaultTrackIndex,
 } from "@/lib/tab/parser";
+import { GuitarTone, instrumentFor, isGuitar } from "@/lib/tab/instruments";
 import { TabSong } from "@/lib/tab/types";
 import {
   THEME_ORDER,
@@ -38,6 +41,12 @@ import {
 import { FretboardView } from "./FretboardView";
 import { TabSearchModal } from "./TabSearchModal";
 import { TabSheet } from "./TabSheet";
+
+const TONE_LABELS: Record<GuitarTone, string> = {
+  acoustic: "Acoustic",
+  electric: "Electric · clean",
+  drive: "Electric · drive",
+};
 
 const ACCEPTED_EXTENSIONS =
   ".gp,.gp3,.gp4,.gp5,.gpx,.xml,.musicxml,.mxl,.atex,.txt,.tab";
@@ -299,8 +308,11 @@ export const TabPlayerApp: React.FC = () => {
   const theme = THEMES[themeId];
 
   const [song, setSong] = useState<TabSong | null>(null);
+  const [tones, setTones] = useState<(GuitarTone | undefined)[]>([]);
+  const [backing, setBacking] = useState(DEFAULT_BACKING);
   const [trackIndex, setTrackIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [loadingSounds, setLoadingSounds] = useState(false);
   const [currentBeat, setCurrentBeat] = useState(0);
   const [currentMeasureIndex, setCurrentMeasureIndex] = useState(0);
 
@@ -400,6 +412,8 @@ export const TabPlayerApp: React.FC = () => {
     return song.tracks[trackIndex] ?? song.tracks[0] ?? null;
   }, [song, trackIndex]);
 
+  const defaultSound = activeTrack && instrumentFor(activeTrack);
+
   const applyLoadedSong = useCallback(
     (
       loaded: TabSong,
@@ -434,6 +448,11 @@ export const TabPlayerApp: React.FC = () => {
           : 0;
 
       engine.loadSong(loaded, validTrack);
+      setTones(loaded.tracks.map((track, i) => {
+        const tone = loadTone(loaded, track);
+        if (tone) engine.setGuitarTone(i, tone);
+        return tone;
+      }));
       engine.setTempoScale(nextTempo);
       if (nextBeat > 0) {
         engine.seek(nextBeat);
@@ -446,6 +465,7 @@ export const TabPlayerApp: React.FC = () => {
       setTrackIndex(validTrack);
       setTempoScale(nextTempo);
       setIsPlaying(false);
+      setLoadingSounds(false);
       setCurrentBeat(nextBeat);
       setCurrentMeasureIndex(engine.getMeasureAtBeat(nextBeat));
       setError(null);
@@ -766,8 +786,9 @@ export const TabPlayerApp: React.FC = () => {
     if (!song) return;
     void engine.togglePlay().catch(() => {
       setIsPlaying(false);
-      setError("Couldn’t load the guitar sounds. Press play to retry.");
-    });
+      setError("Couldn’t load the instruments. Press play to retry.");
+    }).finally(() => setLoadingSounds(engine.getIsLoadingSounds()));
+    setLoadingSounds(engine.getIsLoadingSounds());
     const playing = engine.getIsPlaying();
     setIsPlaying(playing);
     if (!playing) {
@@ -959,7 +980,7 @@ export const TabPlayerApp: React.FC = () => {
       />
 
       {/* Naturally scrolling page content (header + centered title scroll away as you read) */}
-      <div className="relative z-10 mx-auto w-full max-w-[1280px] px-4 pt-6 pb-32 sm:px-8 sm:pt-8 lg:px-12">
+      <div className="relative z-10 mx-auto w-full max-w-[1280px] px-4 pt-6 pb-56 sm:pb-40 xl:pb-32 sm:px-8 sm:pt-8 lg:px-12">
         {/* TOP NAV (scrolls away cleanly): Logo on left, Upload, Search & Load buttons on right */}
         <header className="flex items-center justify-between gap-4">
           <a
@@ -1161,11 +1182,13 @@ export const TabPlayerApp: React.FC = () => {
               type="button"
               onClick={togglePlay}
               disabled={!song}
-              aria-label={isPlaying ? "Pause" : "Play"}
+              aria-label={loadingSounds ? "Cancel playback while sounds load" : isPlaying ? "Pause" : "Play"}
               title={isPlaying ? "Pause (Space)" : "Play (Space)"}
               className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-amber text-ink-0 transition-[background-color,transform] duration-150 hover:bg-amber-hi active:scale-95 disabled:bg-ink-2 disabled:text-fg-3 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber focus-visible:ring-offset-2 focus-visible:ring-offset-ink-1"
             >
-              {isPlaying ? (
+              {loadingSounds ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : isPlaying ? (
                 <PauseGlyph />
               ) : (
                 <span className="translate-x-px">
@@ -1190,11 +1213,11 @@ export const TabPlayerApp: React.FC = () => {
               )}
             </div>
 
-            <Divider className="hidden xl:block" />
+            <Divider className="hidden min-[1400px]:block" />
 
             {/* Inline Progress Scrubber */}
             {song && (
-              <div className="order-last flex basis-full items-center gap-3 px-1 xl:order-none xl:basis-auto xl:flex-1 xl:px-2">
+              <div className="order-last flex basis-full items-center gap-3 px-1 min-[1400px]:order-none min-[1400px]:basis-auto min-[1400px]:flex-1 min-[1400px]:px-2">
                 <span className="w-10 text-right font-mono text-[12px] tabular-nums text-fg-1">
                   {formatDuration(currentSec)}
                 </span>
@@ -1233,10 +1256,10 @@ export const TabPlayerApp: React.FC = () => {
               </div>
             )}
 
-            <Divider className="hidden xl:block" />
+            <Divider className="hidden min-[1400px]:block" />
 
             {/* Tempo */}
-            <div className="ml-auto flex items-center gap-1 xl:ml-0">
+            <div className="ml-auto flex items-center gap-1 min-[1400px]:ml-0">
               <IconBtn
                 small
                 onClick={() => updateTempoScale(tempoScale - 0.05)}
@@ -1333,6 +1356,49 @@ export const TabPlayerApp: React.FC = () => {
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-2" />
               </div>
+            )}
+
+            {song && activeTrack && defaultSound && isGuitar(defaultSound) && (
+              <div className="relative">
+                <select
+                  aria-label="Guitar tone"
+                  title="Guitar tone for this part"
+                  value={tones[trackIndex] ?? ""}
+                  onChange={(e) => {
+                    const tone = (e.target.value || undefined) as GuitarTone | undefined;
+                    engine.setGuitarTone(trackIndex, tone ?? defaultSound);
+                    saveTone(song, activeTrack, tone);
+                    setTones(prev => prev.map((old, i) => i === trackIndex ? tone : old));
+                  }}
+                  className="h-8 cursor-pointer appearance-none rounded-md bg-transparent pl-2 pr-6 text-[13px] text-fg-0 hover:bg-fg-0/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+                >
+                  <option value="" className="bg-ink-1">Auto · {TONE_LABELS[defaultSound]}</option>
+                  {Object.entries(TONE_LABELS).map(([tone, label]) => (
+                    <option key={tone} value={tone} className="bg-ink-1">{label}</option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-2" />
+              </div>
+            )}
+
+            {song && song.tracks.length > 1 && (
+              <label className="flex items-center gap-2 px-2 text-xs text-fg-1" title="Volume of the other parts. Slide to zero to solo.">
+                <span className="w-11">{backing === 0 ? "Solo" : "Backing"}</span>
+                <input
+                  type="range"
+                  aria-label="Backing volume"
+                  min={0} max={100} step={1}
+                  value={Math.round(backing * 100)}
+                  aria-valuetext={backing === 0 ? "Solo" : Math.round(backing * 100) + "%"}
+                  onChange={(e) => {
+                    const level = Number(e.target.value) / 100;
+                    setBacking(level);
+                    engine.setBacking(level);
+                  }}
+                  className="studio-slider w-16"
+                  style={{ "--fill": backing * 100 + "%" } as React.CSSProperties}
+                />
+              </label>
             )}
 
             {/* Custom Theme Drop-Up with visual palette previews */}

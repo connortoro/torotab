@@ -1,24 +1,31 @@
-import { AcousticGuitarSynth } from "./acousticGuitar";
-import { TabNote, TabSong, TabTrack } from "../tab/types";
+import { Sampler } from "./sampler";
+import { GuitarTone, Instrument, instrumentFor, isGuitar } from "../tab/instruments";
+import type { TabSong, TabTrack } from "../tab/types";
 
-// Xs surrounding a picked note are incidental string contact. A fully
-// muted rake is louder, but its energy should not scale with string count.
-function deadStroke(notes: TabNote[], index: number) {
+export const DEFAULT_BACKING = .25;
+
+// Spread a chord over the pick stroke, keeping the first string on the beat.
+// A written brush overrides the small default spread.
+function stroke(track: TabTrack, index: number, secondsPerBeat: number) {
+  const notes = track.notes;
   const note = notes[index];
   let first = index;
   while (first > 0 && notes[first - 1].startBeat === note.startBeat) first--;
-  let count = 0;
-  let mixed = false;
-  let lowest = note.stringIndex;
+  let count = 0, dead = 0, before = 0;
   for (let i = first; i < notes.length && notes[i].startBeat === note.startBeat; i++) {
-    if (notes[i].isTiedContinuation) continue;
-    if (notes[i].isDead) count++;
-    else mixed = true;
-    lowest = Math.max(lowest, notes[i].stringIndex);
+    const other = notes[i];
+    if (other.isTiedContinuation) continue;
+    count++;
+    if (other.isDead) dead++;
+    if (other.stringIndex > note.stringIndex) before++;
   }
+  const delay = note.brushDelayBeats !== undefined
+    ? note.brushDelayBeats * secondsPerBeat : before * .0035;
   return {
-    level: (mixed ? 0.85 : 2.1) / Math.sqrt(count),
-    delay: (lowest - note.stringIndex) * 0.003,
+    delay: Math.min(delay, note.durationBeats * secondsPerBeat * .6),
+    strength: note.isDead
+      ? (dead === count ? .58 : .3) / Math.sqrt(dead)
+      : 1 / Math.pow(count, .22),
   };
 }
 
@@ -32,11 +39,11 @@ interface TempoSegment {
 }
 
 /**
- * High-precision tempo-map playback engine driving sampled acoustic guitar audio
+ * High-precision tempo-map playback engine driving a multitrack sampler
  * and glitch-free beat/second conversion across arbitrary mid-song BPM changes.
  */
 export class TabPlaybackEngine {
-  private synth = new AcousticGuitarSynth();
+  private synth = new Sampler();
   private song: TabSong | null = null;
   private trackIndex = 0;
 
@@ -55,7 +62,9 @@ export class TabPlaybackEngine {
   private anchorSongSec = 0;
   private pausedSongSec = 0;
 
-  private nextNoteIdx = 0;
+  private cursors: number[] = [];
+  private sounds: Instrument[] = [];
+  private backing = DEFAULT_BACKING;
   private nextMetronomeBeat = 0;
   private schedulerTimer: number | null = null;
 
@@ -67,7 +76,11 @@ export class TabPlaybackEngine {
 
   public loadSong(song: TabSong | null, trackIndex = 0) {
     this.pause();
+    this.synth.resetChannels();
     this.song = song;
+    this.sounds = song?.tracks.map(instrumentFor) ?? [];
+    this.cursors = this.sounds.map(() => 0);
+    this.synth.setMix(trackIndex, this.backing);
     this.trackIndex = trackIndex;
     this.segments = [];
     this.totalSongSec = 0;
@@ -92,7 +105,6 @@ export class TabPlaybackEngine {
 
     this.pausedSongSec = 0;
     this.anchorSongSec = 0;
-    this.nextNoteIdx = 0;
     this.nextMetronomeBeat = 0;
   }
 
@@ -155,7 +167,7 @@ export class TabPlaybackEngine {
     const elapsedAudio = Math.max(0, this.synth.currentTime - this.anchorAudioTime);
     const sec = this.anchorSongSec + elapsedAudio * this.tempoScale;
     if (sec >= this.totalSongSec) {
-      return this.loopEnabled ? sec % this.totalSongSec : this.totalSongSec;
+      return this.totalSongSec;
     }
     return sec;
   }
@@ -166,9 +178,17 @@ export class TabPlaybackEngine {
   }
 
   public setTrackIndex(trackIndex: number) {
-    const beat = this.getCurrentBeat();
     this.trackIndex = trackIndex;
-    this.seek(beat);
+    this.synth.setMix(trackIndex, this.backing);
+  }
+
+  public setBacking(value: number) {
+    this.backing = Math.max(0, Math.min(1, value));
+    this.synth.setMix(this.trackIndex, this.backing);
+  }
+
+  public setGuitarTone(index: number, tone: GuitarTone) {
+    if (isGuitar(this.sounds[index])) this.sounds[index] = tone;
   }
 
   public setVolume(v: number) {
@@ -199,13 +219,12 @@ export class TabPlaybackEngine {
     return this.tempoScale;
   }
 
-  public getIsPlaying(): boolean {
-    return this.isPlaying || this.pendingStart !== null;
+  public getIsLoadingSounds(): boolean {
+    return this.pendingStart !== null;
   }
 
-  private getCurrentTrack(): TabTrack | null {
-    if (!this.song) return null;
-    return this.song.tracks[this.trackIndex] ?? this.song.tracks[0] ?? null;
+  public getIsPlaying(): boolean {
+    return this.isPlaying || this.pendingStart !== null;
   }
 
   public getMeasureAtBeat(beat: number): number {
@@ -251,7 +270,7 @@ export class TabPlaybackEngine {
     if (!this.song || this.getIsPlaying()) return;
     const request = this.pendingStart = Symbol();
     try {
-      await this.synth.ready();
+      await this.synth.ready(this.song.tracks, this.sounds);
     } catch (error) {
       if (this.pendingStart !== request) return;
       this.pendingStart = null;
@@ -267,7 +286,7 @@ export class TabPlaybackEngine {
 
     this.isPlaying = true;
     this.anchorSongSec = this.pausedSongSec;
-    this.anchorAudioTime = ctx.currentTime;
+    this.anchorAudioTime = ctx.currentTime + .025;
     const startBeat = this.songSecToBeat(this.anchorSongSec);
     this.syncNoteCursor(startBeat);
     this.nextMetronomeBeat = Math.ceil(startBeat);
@@ -303,37 +322,31 @@ export class TabPlaybackEngine {
 
   public destroy() {
     this.pause();
+    this.synth.destroy();
   }
 
   private syncNoteCursor(beat: number) {
-    const track = this.getCurrentTrack();
-    if (!track) {
-      this.nextNoteIdx = 0;
-      return;
-    }
-    const notes = track.notes;
-    let lo = 0;
-    let hi = notes.length;
-    const target = Math.max(0, beat - 0.005);
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (notes[mid].startBeat < target) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
+    const target = Math.max(0, beat - .005);
+    this.cursors = this.song?.tracks.map(({ notes }) => {
+      let lo = 0, hi = notes.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (notes[mid].startBeat < target) lo = mid + 1;
+        else hi = mid;
       }
-    }
-    this.nextNoteIdx = lo;
+      return lo;
+    }) ?? [];
   }
 
   private scheduleAhead() {
     if (!this.isPlaying || !this.song) return;
 
     const nowAudio = this.synth.currentTime;
-    const currentSongSec = this.getCurrentSongSec();
+    let currentSongSec = this.getCurrentSongSec();
 
     if (currentSongSec >= this.totalSongSec - 0.005) {
       if (this.loopEnabled) {
+        currentSongSec = 0;
         this.anchorSongSec = 0;
         this.anchorAudioTime = nowAudio;
         this.syncNoteCursor(0);
@@ -372,47 +385,23 @@ export class TabPlaybackEngine {
       }
     }
 
-    // Schedule guitar notes
-    const track = this.getCurrentTrack();
-    if (!track || track.isPercussion) return;
+    this.song.tracks.forEach((track, i) => {
+      const sound = this.sounds[i];
+      const notes = track.notes;
+      while (this.cursors[i] < notes.length && notes[this.cursors[i]].startBeat <= horizonBeat) {
+        const index = this.cursors[i]++;
+        const note = notes[index];
+        if (note.isTiedContinuation) continue;
+        const start = this.beatToSongSec(note.startBeat);
+        const when = this.anchorAudioTime + (start - this.anchorSongSec) / this.tempoScale;
+        if (when < nowAudio - .05) continue;
 
-    const notes = track.notes;
-    while (
-      this.nextNoteIdx < notes.length &&
-      notes[this.nextNoteIdx].startBeat <= horizonBeat
-    ) {
-      const note = notes[this.nextNoteIdx];
-      this.nextNoteIdx++;
-
-      if (note.isTiedContinuation) continue;
-
-      const playbackBeats = note.tiedDurationBeats ?? note.durationBeats;
-      const noteStartSongSec = this.beatToSongSec(note.startBeat);
-      const noteEndSongSec = this.beatToSongSec(
-        note.startBeat + playbackBeats
-      );
-      const when =
-        this.anchorAudioTime +
-        (noteStartSongSec - this.anchorSongSec) / this.tempoScale;
-      const durationSec = Math.max(
-        0.06,
-        (noteEndSongSec - noteStartSongSec) / this.tempoScale
-      );
-
-      if (when >= nowAudio - 0.05) {
-        this.synth.pluck({
-          midi: note.isDead ? track.tuningMidi[note.stringIndex] ?? note.midi : note.midi,
-          time: when,
-          durationSec,
-          velocity: note.velocity * (note.isGhost ? 0.55 : 1),
-          deadStroke: note.isDead ? deadStroke(notes, this.nextNoteIdx - 1) : undefined,
-          isPalmMuted: note.isPalmMuted,
-          electric: track.electric,
-          isLegato: Boolean(note.legato),
-          stringIndex: note.stringIndex,
-          bendPoints: note.bendPoints,
-        });
+        const beats = note.tiedDurationBeats ?? note.durationBeats;
+        const duration = (this.beatToSongSec(note.startBeat + beats) - start) / this.tempoScale;
+        const { delay, strength } = isGuitar(sound) || sound === "bass"
+          ? stroke(track, index, duration / beats) : { delay: 0, strength: 1 };
+        this.synth.playNote(i, sound, note, when + delay, Math.max(.035, duration - delay), strength);
       }
-    }
+    });
   }
 }

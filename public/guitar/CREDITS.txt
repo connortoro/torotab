@@ -1,8 +1,21 @@
-FluidR3 GM by Frank Wen, rendered to MP3 by the MIDI.js Soundfonts project.
-https://github.com/gleitz/midi-js-soundfonts/tree/gh-pages/FluidR3_GM
-Creative Commons Attribution 3.0 US
-https://creativecommons.org/licenses/by/3.0/us/
+ToroTab playback samples, assembled by scripts/build-samples.py.
 
-bank.json repackages every third note starting at MIDI 36 from acoustic_guitar_steel
-and electric_guitar_clean through 87, and electric_guitar_muted through 81.
-The MP3 recordings are unchanged.
+Acoustic and electric guitar (trimmed, tuned, level matched, faded and
+encoded to mono MP3), CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+* Meta Steel Guitar, Meta Open Sound
+  https://github.com/facebookincubator/Meta-open-sound/tree/main/systems/instruments/meta-steel-guitar
+* Electric Guitar FSBS clean, bridge pickup, FreePats
+  https://github.com/freepats/electric-guitar-FSBS-clean
+
+Additional recordings via Matt Hartman's RiffSmith:
+https://github.com/hartmamt/riffsmith/tree/228b801ccc8b518d0a1fb53a8e63355a2fbd153f/public/samples
+* Dead strokes: Emilyguitar, Karoryfer Samples (CC0), faded and MP3 encoded.
+* Bass: Black And Blue Basses, Karoryfer Samples (CC0), babyblue picked
+  samples edited and encoded by Matt Hartman.
+* Palm mutes: Guitar-TECHS, Pedroza et al., player 1 DI, edited and encoded
+  by Matt Hartman, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+  See Guitar-TECHS-NOTICE.txt. Selected MP3s repackaged without audio changes.
+
+Drums, timpani, strings, keys and wind: rendered, level matched, faded and MP3
+encoded from alphaTab's SONiVOX EAS soundfont. Copyright 2004-2006 Sonic
+Network Inc. See SONiVOX-NOTICE.txt and Apache-2.0.txt.
