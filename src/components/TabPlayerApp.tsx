@@ -9,7 +9,6 @@ import {
   RotateCcw,
   Repeat,
   Search,
-  Upload,
 } from "lucide-react";
 import { DEFAULT_BACKING, TabPlaybackEngine } from "@/lib/audio/playbackEngine";
 import {
@@ -534,13 +533,15 @@ export const TabPlayerApp: React.FC = () => {
     setError(null);
     setUploadNotice(null);
     try {
-      // Prefer loading from the persisted library first (defaults to Canon Rock if present)
       const listRes = await fetch("/api/tabs", { cache: "no-store" });
       if (listRes.ok) {
         const data = await listRes.json();
         const tabs: StoredTabMeta[] = Array.isArray(data.tabs) ? data.tabs : [];
         const initial =
-          tabs.find((t) => t.fileName.toLowerCase() === "canon.gp") ?? tabs[0];
+          tabs.find((t) => t.id === "halo-fingerstyle-guitar-cover-a6d804ec") ??
+          tabs.find((t) => t.fileName.toLowerCase() === "halo.gp5") ??
+          tabs.find((t) => t.fileName.toLowerCase() === "canon.gp") ??
+          tabs[0];
         if (initial) {
           const tabRes = await fetch(
             `/api/tabs/${encodeURIComponent(initial.id)}`
@@ -1045,11 +1046,11 @@ export const TabPlayerApp: React.FC = () => {
               title="Load a tab from your computer — or drop a file anywhere"
               className="group flex h-9 items-center gap-2.5 rounded-md border border-line bg-ink-1 px-3.5 text-[13px] font-medium tracking-[-0.01em] text-fg-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.35)] transition-all duration-150 hover:border-line-2 hover:bg-ink-2 active:translate-y-px cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
             >
-              <Upload
+              <FolderOpen
                 className="h-3.5 w-3.5 text-amber transition-transform duration-150 group-hover:-translate-y-0.5"
                 strokeWidth={2}
               />
-              <span>{isDraggingFile ? "Release to open" : "Upload tab"}</span>
+              <span>{isDraggingFile ? "Release to load" : "Load tab"}</span>
               <span
                 aria-hidden="true"
                 className="hidden h-3.5 w-px bg-line-2/80 sm:block"
@@ -1453,7 +1454,7 @@ export const TabPlayerApp: React.FC = () => {
         <div className="pointer-events-none fixed inset-0 z-50 bg-ink-0/80 backdrop-blur-sm">
           <div className="absolute inset-6 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-amber/70 bg-amber/[0.04] text-center">
             <span className="text-[13px] font-medium text-amber">
-              Release to open
+              Release to load
             </span>
             <p className="text-[30px] font-semibold tracking-[-0.02em] text-fg-0">
               Drop your tab
