@@ -31,11 +31,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const sync = formData.get("video");
     const title = formData.get("title");
     const artist = formData.get("artist");
     const bytes = Buffer.from(await file.arrayBuffer());
 
     const result = await saveTab(bytes, file.name || "untitled.gp", {
+      video: sync === null ? undefined : JSON.parse(String(sync)),
       title: typeof title === "string" ? title : undefined,
       artist: typeof artist === "string" ? artist : undefined,
     });

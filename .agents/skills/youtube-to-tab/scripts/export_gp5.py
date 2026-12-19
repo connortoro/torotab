@@ -1,4 +1,4 @@
-"""Write a single-voice, standard-tuning GP5 and absolute YouTube anchors."""
+"""Write a single-voice, standard-tuning GP5 and absolute video anchors."""
 import argparse
 import json
 from pathlib import Path
@@ -16,8 +16,11 @@ def duration(beats):
 
 
 def export(score, out):
+    video = score["videoId"]
+    url = (f"https://www.instagram.com/reel/{video[10:]}/" if video.startswith("instagram:")
+           else f"https://www.youtube.com/watch?v={video}")
     song = m.Song(title=score["title"], artist=score["artist"], tempo=score["bpm"],
-                  notice=["https://www.youtube.com/watch?v=" + score["videoId"]])
+                  notice=[url])
     track = song.tracks[0]
     track.name = "Guitar"
     track.channel.instrument = score.get("program", 24)

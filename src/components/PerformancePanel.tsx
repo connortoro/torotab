@@ -12,13 +12,14 @@ const field = "min-w-0 rounded-md border border-line bg-ink-1 px-2 py-1.5 text-f
 interface Props {
   id: string;
   hasVideo: boolean;
+  preferredVideo?: string;
   engine: TabPlaybackEngine;
   onStatus: (status: "loading" | "ready" | "off") => void;
   onTempo: (rate: number) => void;
   onSaved: () => void;
 }
 
-export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSaved }: Props) {
+export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatus, onTempo, onSaved }: Props) {
   const endpoint = `/api/tabs/${encodeURIComponent(id)}/videos`;
   const [videos, setVideos] = useState<PerformanceVideo[] | null>(hasVideo ? null : []);
   const [index, setIndex] = useState(0);
@@ -51,6 +52,7 @@ export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSa
         if (!res.ok) throw new Error();
         const items: PerformanceVideo[] = await res.json();
         if (controller.signal.aborted) return;
+        setIndex(Math.max(0, items.findIndex(item => item.videoId === preferredVideo)));
         setVideos(items);
         if (!items.length) onStatus("off");
       })
@@ -60,7 +62,7 @@ export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSa
         onStatus("off");
       });
     return () => controller.abort();
-  }, [endpoint, hasVideo, videos, onStatus]);
+  }, [endpoint, hasVideo, videos, onStatus, preferredVideo]);
 
   useEffect(() => {
     const el = frame.current;

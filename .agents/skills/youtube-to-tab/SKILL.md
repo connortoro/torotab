@@ -1,6 +1,6 @@
 ---
 name: youtube-to-tab
-description: Transcribe a YouTube guitar performance into a playable Guitar Pro tab, measure note timing against the recording, and optionally publish and verify the linked tab in ToroTab’s Vercel Blob library. Use for requests to convert, sync, or add a YouTube performance to ToroTab.
+description: Transcribe a YouTube or Instagram Reel guitar performance into a playable Guitar Pro tab, measure note timing against the recording, and optionally publish and verify the linked tab in ToroTab’s Vercel Blob library. Use for requests to convert, sync, or add a YouTube or Instagram Reel performance to ToroTab.
 ---
 
 # YouTube to ToroTab
@@ -9,7 +9,7 @@ Produce a playable score and a timing map for the exact recording. When asked to
 
 ## Work from the performance
 
-- Resolve the exact YouTube video ID and requested passage. Check that the video allows embedding. For a lesson with speech, repeated demonstrations or multiple speeds, identify the intended uninterrupted performance. Preserve the full arrangement requested and label any excerpt accurately.
+- Resolve the exact YouTube video ID or Instagram Reel shortcode and requested passage. Check that the video allows embedding. For a lesson with speech, repeated demonstrations or multiple speeds, identify the intended uninterrupted performance. Preserve the full arrangement requested and label any excerpt accurately.
 - Work in a fresh temporary directory. Inspect the actual recording using available media tools or a supplied file. For accessible media, one option is a temporary Python environment with `yt-dlp`, `imageio-ffmpeg`, `numpy`, `scipy` and `PyGuitarPro`. The bundled FFmpeg binary is available from `imageio_ffmpeg.get_ffmpeg_exe()`. Keep source media and credentials out of the repository and Blob. If the recording cannot be accessed, request a usable file or link rather than inventing timestamps.
 - Read on-screen tablature across every change. Check the player's hands and the audio for tuning, capo, string choices, frets, bass notes, chords, rests, ties and articulations. Verify pitches against the recording. Unroll repeats in performance order so each pass can have different timing.
 - Measure note attacks from the audio. For example, extract mono PCM at 24 kHz, calculate spectral flux with a 30 ms window and 2 ms hop, and inspect peaks near each expected attack. Correct for window centering and any clip offset. Check sustained notes, slides, repeated pitches, backing percussion and quiet attacks manually against frames and harmonics. Preserve the written rhythm separately from the measured timing.
@@ -44,17 +44,17 @@ python3 "$skill/export_gp5.py" "$work/events.json" "$work/performance"
 
 For alternate tunings, different meters, multiple voices or techniques outside that helper, author the GP file directly with a suitable exporter or use an existing accurate score. Preserve the musical details. If adding a performance to an existing tab, use the original bytes from `getTabWithBytes` in `src/lib/storage/tabStore.ts` so the hash matches.
 
-The companion JSON follows `src/lib/videoSync.ts` and `scripts/fixtures/ode-to-joy.json`. Include `videoId` and ordered `points` with numeric `beat` and `seconds`. Beats are quarter notes from zero in ToroTab's parsed score. Seconds are absolute offsets from the start of the original YouTube video at 1×. Start at beat zero, anchor distinct attacks and timing changes, and end at the parsed `totalBeats` at the end of the final sustain. Both coordinates must increase strictly. Give pauses their measured time. Do not use a fixed BPM grid as measured sync.
+The companion JSON follows `src/lib/videoSync.ts` and `scripts/fixtures/ode-to-joy.json`. For YouTube use the bare 11-character ID. For Instagram use `instagram:SHORTCODE` from the canonical public Reel URL in both events and sync JSON. Include `videoId` and ordered `points` with numeric `beat` and `seconds`. Beats are quarter notes from zero in ToroTab's parsed score. Seconds are absolute offsets from the start of the original video at 1×. Start at beat zero, anchor distinct attacks and timing changes, and end at the parsed `totalBeats` at the end of the final sustain. Both coordinates must increase strictly. Give pauses their measured time. Do not use a fixed BPM grid as measured sync.
 
 ## Check and publish
 
 ```sh
 tab="$work/performance.gp5"
 sync="$work/performance.json"
-node "$skill/publish.mjs" "$tab" "$sync"
+node "$skill/publish.mjs" "$tab" "$sync" --bundle "$work/performance.torotab"
 ```
 
-The default command is offline. It runs ToroTab's actual parser and playback engine. Check the reported title, artist, bars, instrument, duration and interpolated attacks. Compare parsed note starts, durations, pitches and fingerings with the transcription. Check the beginning, middle, end and expressive transitions against the source. The timing round-trip checks math only. Correct errors before publishing.
+For manual upload, deliver the resulting single .torotab file as a downloadable artifact. It contains the original score, source ID and timing map. A request to prepare an upload file alone does not authorize publishing. The default command is offline. It runs ToroTab's actual parser and playback engine. Check the reported title, artist, bars, instrument, duration and interpolated attacks. Compare parsed note starts, durations, pitches and fingerings with the transcription. Check the beginning, middle, end and expressive transitions against the source. The timing round-trip checks math only. Correct errors before publishing.
 
 When publishing is requested, use the configured Blob store. Omit the env-file flag if the token is already in the environment. Never print credentials. Run one import at a time because the library uses a shared index.
 

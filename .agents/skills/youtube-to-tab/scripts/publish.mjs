@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, isDeepStrictEqual } from "node:util";
@@ -8,10 +8,10 @@ import { createJiti } from "jiti";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { publish: { type: "boolean" }, verify: { type: "boolean" }, "replace-sync": { type: "boolean" } },
+  options: { bundle: { type: "string" }, publish: { type: "boolean" }, verify: { type: "boolean" }, "replace-sync": { type: "boolean" } },
 });
 if (positionals.length !== 2 || (values.publish && values.verify) || (values["replace-sync"] && !values.publish)) {
-  throw new Error("Usage: node publish.mjs score.gp5 sync.json [--verify | --publish [--replace-sync]]");
+  throw new Error("Usage: node publish.mjs score.gp5 sync.json [--bundle performance.torotab] [--verify | --publish [--replace-sync]]");
 }
 const [tabPath, syncPath] = positionals;
 const src = fileURLToPath(new URL("../../../../src", import.meta.url));
@@ -44,6 +44,16 @@ console.log({ title: song.title, artist: song.artist, track: track.name, bars: s
   totalBeats: song.totalBeats, attacks: attacks.size, points: beats.size,
   interpolatedAttacks: [...attacks].filter(b => !beats.has(b)).length,
   videoId: video.videoId, start: video.points[0].seconds, end: video.points.at(-1).seconds, sha256 });
+
+if (values.bundle) {
+  assert(values.bundle.endsWith(".torotab"), "Use a .torotab output path");
+  assert(bytes.length <= 10 * 1024 * 1024, "Score exceeds the upload limit");
+  await writeFile(values.bundle, JSON.stringify({
+    version: 1, fileName, score: bytes.toString("base64"),
+    video: { videoId: video.videoId, points: video.points.map(({ beat, seconds }) => ({ beat, seconds })) },
+  }));
+  console.log("Upload file:", values.bundle);
+}
 
 if (!values.publish && !values.verify) {
   console.log("Local validation passed. No storage access.");

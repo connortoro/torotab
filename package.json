@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --test scripts/playback.test.mjs",
+    "test": "node --test scripts/*.test.mjs",
     "lint": "next lint",
     "tabs:sync-blob": "node --env-file=.env.local scripts/sync-to-blob.mjs"
   },

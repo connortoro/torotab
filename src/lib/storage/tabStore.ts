@@ -171,7 +171,7 @@ export async function getTabWithBytes(
 export async function saveTab(
   bytes: Buffer,
   rawFileName: string,
-  overrides?: { title?: string; artist?: string }
+  overrides?: { title?: string; artist?: string; video?: PerformanceVideo }
 ): Promise<{ meta: StoredTabMeta; alreadyExists: boolean }> {
   if (bytes.length === 0) {
     throw new Error("Uploaded file is empty.");
@@ -185,12 +185,33 @@ export async function saveTab(
 
   const records = await readIndex();
   const existing = records.find((r) => r.sha256 === sha256);
-  if (existing) {
+  if (existing && overrides?.video === undefined) {
     return { meta: toPublicMeta(existing), alreadyExists: true };
   }
 
   // Validate and extract metadata using the same parser the player uses
   const parsed = await parseTabBytes(new Uint8Array(bytes), fileName);
+
+  let video = overrides?.video;
+  if (video !== undefined) {
+    if (!validVideo(video, parsed.totalBeats) || video.points.length < 2 ||
+        video.points.at(-1)?.beat !== parsed.totalBeats) {
+      throw new Error("Invalid video link or incomplete timing map for this score.");
+    }
+    video = { videoId: video.videoId, points: video.points.map(({ beat, seconds }) => ({ beat, seconds })) };
+    if (existing) {
+      const videos = existing.videos ??= [];
+      const prior = videos.find(v => v.videoId === video?.videoId);
+      if (prior && JSON.stringify(prior.points) !== JSON.stringify(video.points)) {
+        throw new Error("This video already has different timing. The saved sync was left unchanged.");
+      }
+      if (!prior) {
+        videos.push(video);
+        await writeIndex(records);
+      }
+      return { meta: toPublicMeta(existing), alreadyExists: !!prior };
+    }
+  }
 
   const baseName = fileName.replace(/\.[^/.]+$/, "");
   let title = overrides?.title?.trim() || parsed.title?.trim() || "";
@@ -211,6 +232,7 @@ export async function saveTab(
   const storedFile = `${id}${ext}`;
 
   const record: StoredTabRecord = {
+    videos: video ? [video] : undefined,
     id,
     title,
     artist,

@@ -40,6 +40,8 @@ import {
   applyThemeCssVars,
 } from "@/lib/theme";
 import { FretboardView } from "./FretboardView";
+import { UploadModal } from "./UploadModal";
+import { validVideo } from "@/lib/videoSync";
 import { TabSearchModal } from "./TabSearchModal";
 import { PerformancePanel } from "./PerformancePanel";
 import { TabSheet } from "./TabSheet";
@@ -304,7 +306,7 @@ export const TabPlayerApp: React.FC = () => {
   }
   const engine = engineRef.current;
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
 
   const [themeId, setThemeId] = useState<ThemeId>(DEFAULT_SETTINGS.themeId);
   const theme = THEMES[themeId];
@@ -337,7 +339,8 @@ export const TabPlayerApp: React.FC = () => {
   const [loadedFile, setLoadedFile] = useState<File | null>(null);
   const [savedTab, setSavedTab] = useState<Pick<StoredTabMeta, "id" | "videoCount"> | null>(null);
   const savedTabId = savedTab?.id ?? null;
-  const [isUploading, setIsUploading] = useState(false);
+  const [upload, setUpload] = useState<{ file: File | null } | null>(null);
+  const [imported, setImported] = useState<{ tabId: string; videoId?: string; revision: number }>();
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [libraryRefreshKey, setLibraryRefreshKey] = useState(0);
@@ -754,47 +757,47 @@ export const TabPlayerApp: React.FC = () => {
     [applyLoadedSong, persistSession]
   );
 
-  const handleUploadCurrent = useCallback(async () => {
-    if (!loadedFile || isUploading) return;
-    setIsUploading(true);
-    setError(null);
-    setUploadNotice(null);
-    try {
-      const formData = new FormData();
-      formData.append("file", loadedFile);
-      if (song?.title) formData.append("title", song.title);
-      if (song?.artist) formData.append("artist", song.artist);
-
-      const res = await fetch("/api/tabs", {
-        method: "POST",
-        body: formData,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to upload tab.");
+  async function saveUpload(file: File) {
+    const formData = new FormData();
+    let videoId: string | undefined;
+    if (/\.torotab$/i.test(file.name)) {
+      if (file.size > 18 * 1024 * 1024) throw new Error("Bundle exceeds 18 MB.");
+      try {
+        const bundle = JSON.parse(await file.text());
+        if (bundle?.version !== 1 || typeof bundle.fileName !== "string" ||
+            typeof bundle.score !== "string" || !validVideo(bundle.video, Infinity)) {
+          throw new Error();
+        }
+        const bytes = Uint8Array.from(atob(bundle.score), c => c.charCodeAt(0));
+        file = new File([bytes], bundle.fileName);
+        videoId = bundle.video.videoId;
+        formData.append("video", JSON.stringify(bundle.video));
+      } catch {
+        throw new Error("Invalid .torotab file. Export it again with the youtube-to-tab skill.");
       }
-      setSavedTab(data.tab);
-      setLoadedFile(null);
-      setLibraryRefreshKey((k) => k + 1);
-      setUploadNotice(data.alreadyExists ? "Already saved" : "Saved");
-      const source: PersistedTabSource = {
-        kind: "library",
-        tabId: data.tab.id,
-        fileName: data.tab.fileName ?? loadedFile.name,
-      };
-      activeSourceRef.current = source;
-      clearLocalTabData();
-      persistSession({ source });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to upload tab.");
-    } finally {
-      setIsUploading(false);
     }
-  }, [isUploading, loadedFile, persistSession, song]);
+    if (file.size > 10 * 1024 * 1024) throw new Error("Score exceeds 10 MB.");
+    const parsed = await parseTabBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+    formData.append("file", file);
+    const res = await fetch("/api/tabs", { method: "POST", body: formData });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.tab) throw new Error(data?.error || "Failed to upload tab.");
+    const applied = applyLoadedSong(parsed);
+    setError(null);
+    setImported(prev => ({ tabId: data.tab.id, videoId, revision: (prev?.revision ?? 0) + 1 }));
+    setSavedTab(data.tab);
+    setLoadedFile(null);
+    setLibraryRefreshKey(k => k + 1);
+    setUploadNotice(data.alreadyExists ? "Already saved" : "Saved");
+    const source: PersistedTabSource = {
+      kind: "library", tabId: data.tab.id, fileName: data.tab.fileName,
+    };
+    activeSourceRef.current = source;
+    clearLocalTabData();
+    persistSession({ source, ...applied });
+  }
 
-  const openPicker = useCallback(() => {
-    fileInputRef.current?.click();
-  }, []);
+  const openPicker = useCallback(() => setUpload({ file: loadedFile }), [loadedFile]);
 
   const togglePlay = useCallback(() => {
     if (!song || playbackPending) return;
@@ -877,6 +880,7 @@ export const TabPlayerApp: React.FC = () => {
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (upload) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
@@ -885,7 +889,7 @@ export const TabPlayerApp: React.FC = () => {
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {
         e.preventDefault();
-        fileInputRef.current?.click();
+        openPicker();
         return;
       }
 
@@ -918,10 +922,11 @@ export const TabPlayerApp: React.FC = () => {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [engine, handleSeek, restart, searchOpen, song, togglePlay]);
+  }, [upload, openPicker, engine, handleSeek, restart, searchOpen, song, togglePlay]);
 
   // Global drag-and-drop
   useEffect(() => {
+    if (upload) return;
     let dragCounter = 0;
 
     const onDragEnter = (e: DragEvent) => {
@@ -950,7 +955,9 @@ export const TabPlayerApp: React.FC = () => {
       dragCounter = 0;
       setIsDraggingFile(false);
       const file = e.dataTransfer?.files?.[0];
-      if (file) {
+      if (file && /\.torotab$/i.test(file.name)) {
+        setUpload({ file });
+      } else if (file) {
         void handleFile(file);
       }
     };
@@ -965,7 +972,7 @@ export const TabPlayerApp: React.FC = () => {
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [handleFile]);
+  }, [handleFile, upload]);
 
   const clickActive = metronome && !videoReady;
   const effectiveBpm = song
@@ -985,17 +992,9 @@ export const TabPlayerApp: React.FC = () => {
       <div aria-hidden="true" className="paper-bg-tooth" />
       <div aria-hidden="true" className="paper-grain-overlay" />
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept={ACCEPTED_EXTENSIONS}
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) void handleFile(file);
-          e.target.value = "";
-        }}
-      />
+      {upload && <UploadModal initial={upload.file} accept={ACCEPTED_EXTENSIONS + ",.torotab"}
+        onClose={() => setUpload(null)} onSave={saveUpload}
+        onLocal={file => { setUpload(null); void handleFile(file); }} />}
 
       {/* Naturally scrolling page content (header + centered title scroll away as you read) */}
       <div className="relative z-10 mx-auto w-full max-w-[1280px] px-4 pt-6 pb-56 sm:pb-40 xl:pb-32 sm:px-8 sm:pt-8 lg:px-12">
@@ -1021,27 +1020,6 @@ export const TabPlayerApp: React.FC = () => {
           </a>
 
           <div className="flex items-center gap-2">
-            {/* Persist currently loaded local tab to library */}
-            {loadedFile && !savedTabId && (
-              <button
-                type="button"
-                onClick={() => void handleUploadCurrent()}
-                disabled={isUploading}
-                title="Save this tab to your persistent library"
-                className="group flex h-9 items-center gap-2 rounded-md border border-amber/40 bg-amber/12 px-3.5 text-[13px] font-medium tracking-[-0.01em] text-fg-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.25)] transition-all duration-150 hover:border-amber/70 hover:bg-amber/18 active:translate-y-px disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
-              >
-                {isUploading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber" />
-                ) : (
-                  <Upload
-                    className="h-3.5 w-3.5 text-amber transition-transform duration-150 group-hover:-translate-y-0.5"
-                    strokeWidth={2}
-                  />
-                )}
-                <span>{isUploading ? "Uploading…" : "Upload"}</span>
-              </button>
-            )}
-
             {uploadNotice && savedTabId && (
               <span className="flex h-9 items-center gap-1.5 rounded-md border border-line bg-ink-1/80 px-3 text-[12px] font-medium text-fg-1">
                 <Check className="h-3.5 w-3.5 text-amber" strokeWidth={2.25} />
@@ -1067,11 +1045,11 @@ export const TabPlayerApp: React.FC = () => {
               title="Load a tab from your computer — or drop a file anywhere"
               className="group flex h-9 items-center gap-2.5 rounded-md border border-line bg-ink-1 px-3.5 text-[13px] font-medium tracking-[-0.01em] text-fg-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.35)] transition-all duration-150 hover:border-line-2 hover:bg-ink-2 active:translate-y-px cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
             >
-              <FolderOpen
+              <Upload
                 className="h-3.5 w-3.5 text-amber transition-transform duration-150 group-hover:-translate-y-0.5"
                 strokeWidth={2}
               />
-              <span>{isDraggingFile ? "Release to load" : "Load tab"}</span>
+              <span>{isDraggingFile ? "Release to open" : "Upload tab"}</span>
               <span
                 aria-hidden="true"
                 className="hidden h-3.5 w-px bg-line-2/80 sm:block"
@@ -1127,7 +1105,8 @@ export const TabPlayerApp: React.FC = () => {
           <div className="flex flex-col gap-6">
             {savedTab && (
               <PerformancePanel
-                key={savedTab.id}
+                key={savedTab.id + ":" + imported?.revision}
+                preferredVideo={imported?.tabId === savedTab.id ? imported.videoId : undefined}
                 id={savedTab.id}
                 hasVideo={!!savedTab.videoCount}
                 engine={engine}
@@ -1474,7 +1453,7 @@ export const TabPlayerApp: React.FC = () => {
         <div className="pointer-events-none fixed inset-0 z-50 bg-ink-0/80 backdrop-blur-sm">
           <div className="absolute inset-6 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-amber/70 bg-amber/[0.04] text-center">
             <span className="text-[13px] font-medium text-amber">
-              Release to load
+              Release to open
             </span>
             <p className="text-[30px] font-semibold tracking-[-0.02em] text-fg-0">
               Drop your tab
