@@ -1,3 +1,4 @@
+import { PerformanceVideo, validVideo } from "../videoSync";
 import crypto from "crypto";
 import fs from "fs/promises";
 import path from "path";
@@ -6,6 +7,7 @@ import { parseTabBytes } from "@/lib/tab/parser";
 import { StorageMode, StoredTabMeta } from "./types";
 
 interface StoredTabRecord extends StoredTabMeta {
+  videos?: PerformanceVideo[];
   storedFile?: string;
   blobUrl?: string;
 }
@@ -41,6 +43,7 @@ function sanitizeFileName(fileName: string): string {
 function toPublicMeta(record: StoredTabRecord): StoredTabMeta {
   return {
     id: record.id,
+    videoCount: record.videos?.length,
     title: record.title,
     artist: record.artist,
     fileName: record.fileName,
@@ -84,9 +87,10 @@ async function readBlobIndex(): Promise<StoredTabRecord[]> {
       new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
   )[0];
   const res = await fetch(latest.url, { cache: "no-store" });
-  if (!res.ok) return [];
+  if (!res.ok) throw new Error("Cannot read library index.");
   const parsed = await res.json();
-  return Array.isArray(parsed) ? (parsed as StoredTabRecord[]) : [];
+  if (!Array.isArray(parsed)) throw new Error("Invalid library index.");
+  return parsed;
 }
 
 async function writeBlobIndex(records: StoredTabRecord[]): Promise<void> {
@@ -257,4 +261,29 @@ export async function deleteTab(id: string): Promise<boolean> {
   const remaining = records.filter((r) => r.id !== id);
   await writeIndex(remaining);
   return true;
+}
+
+export async function getVideos(id: string) {
+  const record = (await readIndex()).find(r => r.id === id);
+  return record ? record.videos ?? [] : null;
+}
+
+export async function saveVideo(id: string, video: PerformanceVideo) {
+  if (!validVideo(video, Infinity)) return { error: "Invalid video or synchronization points." };
+  const tab = await getTabWithBytes(id);
+  if (!tab) return null;
+  const song = await parseTabBytes(new Uint8Array(tab.bytes), tab.meta.fileName);
+  if (!validVideo(video, song.totalBeats)) return { error: "Point beyond the last bar." };
+
+  const records = await readIndex();
+  const record = records.find(r => r.id === id);
+  if (!record) return null;
+  const videos = record.videos ??= [];
+  const index = videos.findIndex(v => v.videoId === video.videoId);
+  videos[index < 0 ? videos.length : index] = {
+    videoId: video.videoId,
+    points: video.points.map(({ beat, seconds }) => ({ beat, seconds })),
+  };
+  await writeIndex(records);
+  return videos;
 }

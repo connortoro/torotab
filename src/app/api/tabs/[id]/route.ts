@@ -21,6 +21,7 @@ export async function GET(
         "Content-Type": "application/octet-stream",
         "Content-Disposition": `inline; filename="${encodeURIComponent(result.meta.fileName)}"`,
         "X-Tab-Id": result.meta.id,
+        "X-Tab-Video-Count": String(result.meta.videoCount ?? 0),
         "X-Tab-Filename": encodeURIComponent(result.meta.fileName),
         "Cache-Control": "private, max-age=300",
       },

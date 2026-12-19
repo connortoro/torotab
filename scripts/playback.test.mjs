@@ -90,3 +90,164 @@ test("sample selection covers live tone changes, kit hits and guitar articulatio
   assert.equal(library.pick("electric", dead).bank, "dead");
   assert.equal(library.pick("drums", kick).rate, 1);
 });
+
+const { validVideo, youtubeId, youtubeStart } = load("../src/lib/videoSync.ts");
+const example = await parseTabBytes(
+  readFileSync(new URL("fixtures/ode-to-joy.gp5", import.meta.url)), "ode-to-joy.gp5"
+);
+const video = JSON.parse(readFileSync(new URL("fixtures/ode-to-joy.json", import.meta.url)));
+
+test("YouTube URLs are normalized and maps reject invalid or unordered anchors", () => {
+  for (const url of ["https://youtu.be/", "https://www.youtube.com/watch?v=", "https://m.youtube.com/shorts/"]) {
+    assert.equal(youtubeId(url + video.videoId), video.videoId);
+  }
+  assert.equal(youtubeId("https://youtube.com.example.net/watch?v=" + video.videoId), null);
+  assert.ok(validVideo(video, example.totalBeats));
+  for (const points of [[], [null], [{ beat: 1, seconds: 1 }], ...[
+    [1, 3], [0, 10], [129, 10], [1, Infinity], [NaN, 10],
+  ].map(([beat, seconds]) => [video.points[0], { beat, seconds }])]) {
+    assert.equal(validVideo({ ...video, points }, example.totalBeats), false);
+  }
+});
+
+test("attached links start at the shared timestamp or the beginning", () => {
+  const url = "https://youtu.be/" + video.videoId;
+  assert.equal(youtubeStart(url), 0);
+  assert.equal(youtubeStart(url + "?t=1m12s"), 72);
+  assert.equal(youtubeStart(url + "?start=5.063"), 5.063);
+});
+
+test("the saved map matches every Ode to Joy attack in both directions", () => {
+  const engine = new TabPlaybackEngine();
+  engine.loadSong(example);
+  const notes = example.tracks[0].notes;
+  assert.equal(notes.length, 124);
+  assert.deepEqual(notes.map(n => n.startBeat), video.points.slice(0,-1).map(p => p.beat));
+  engine.setPerformance(video.points);
+  for (const { beat, seconds } of video.points) {
+    const time = seconds - video.points[0].seconds;
+    assert.equal(engine.beatToSongSec(beat), time);
+    assert.equal(engine.songSecToBeat(time), beat);
+  }
+  engine.seek(64);
+  assert.equal(engine.getMeasureAtBeat(engine.getCurrentBeat()), 16);
+  engine.setTempoScale(.5);
+  assert.equal(engine.getCurrentTimeSec(), (43.433 - 5.063) * 2);
+  engine.setPerformance();
+  assert.equal(engine.getCurrentBeat(), 64);
+  assert.ok(Math.abs(engine.getTotalDurationSec() - 128 * .6 * 2) < 1e-9);
+});
+
+test("sparse points scale written tempo changes and allow long holds", () => {
+  const engine = new TabPlaybackEngine();
+  engine.loadSong({ ...example, measures: example.measures.map((m, i) => ({ ...m, bpm: i ? 60 : 120 })) });
+  engine.setPerformance([{beat: 0, seconds: 3}, {beat: 8, seconds: 15}, {beat: 8.5, seconds: 20}]);
+  assert.equal(engine.beatToSongSec(4), 4);
+  assert.equal(engine.songSecToBeat(14.5), 8.25);
+  assert.equal(engine.beatToSongSec(9.5), 18);
+});
+
+test("linked playback follows the iframe, including paused seeks, buffering, rate and looping", async t => {
+  let tick, time = 0, rate, state = 5;
+  globalThis.YT = { PlayerState: { UNSTARTED: -1, CUED: 5, PLAYING: 1, PAUSED: 2, ENDED: 0 } };
+  globalThis.window = { setInterval(fn) { tick = fn; return 1; }, clearInterval() {} };
+  const player = {
+    getPlayerState: () => state, getVideoData: () => ({ video_id: video.videoId }),
+    cueVideoById(_, sec) { time = sec; }, seekTo(sec) { time = sec; },
+    getCurrentTime: () => time, setPlaybackRate(value) { rate = value; },
+    playVideo() { state = 1; }, pauseVideo() { state = 2; },
+  };
+  const engine = new TabPlaybackEngine();
+  t.after(() => { engine.destroy(); delete globalThis.window; delete globalThis.YT; });
+  engine.loadSong(example);
+  engine.setPerformance(video.points, player);
+  assert.equal(state, 5);
+  assert.equal(time, 5.063);
+  await engine.play();
+  tick();
+  time = 43.433;
+  state = 3;
+  tick();
+  assert.equal(engine.getCurrentBeat(), 64);
+  engine.setTempoScale(.75);
+  assert.equal(rate, .75);
+  engine.pause();
+  time = 80.507;
+  assert.equal(engine.getCurrentBeat(), 126);
+  engine.seek(64);
+  assert.equal(time, 43.433);
+  await engine.play();
+  tick();
+  engine.setLoop(true);
+  time = 84.2;
+  tick();
+  assert.equal(time, 5.063);
+  tick();
+  engine.setLoop(false);
+  time = 84.2;
+  tick();
+  assert.equal(engine.getIsPlaying(), false);
+  assert.equal(engine.getCurrentBeat(), 128);
+  engine.seek(64);
+  engine.setPerformance(video.points);
+  assert.equal(engine.getCurrentBeat(), 64);
+  assert.equal(engine.getCurrentTimeSec(), (43.433 - 5.063) / .75);
+  engine.seek(0);
+  assert.equal(time, 43.433, "fallback playback is independent of YouTube");
+});
+
+test("Canon retries only the failed instrument bank and reuses successful downloads", async t => {
+  const { SampleLibrary } = load("../src/lib/audio/samples.ts");
+  const library = new SampleLibrary();
+  const counts = new Map();
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    counts.set(url, (counts.get(url) ?? 0) + 1);
+    if (url === "/guitar/strings.json") {
+      if (counts.get(url) === 1) return new Response(null, { status: 500 });
+      assert.equal(options.cache, "reload");
+    }
+    return new Response(readFileSync(new URL("../public" + url, import.meta.url)));
+  });
+  const context = {
+    async decodeAudioData() {
+      return { sampleRate: 44100, getChannelData: () => Float32Array.of(.1) };
+    },
+  };
+  const sounds = song.tracks.map(instrumentFor);
+  await library.ready(context, song.tracks, sounds);
+  await library.ready(context, song.tracks, sounds);
+  assert.equal(counts.get("/guitar/strings.json"), 2);
+  assert.equal(counts.get("/guitar/electric.json"), 1);
+  assert.equal(library.pick(sounds[1], song.tracks[1].notes[0]).bank, "strings");
+});
+
+test("Canon accepts single recordings and reloads malformed sample data before caching", async t => {
+  const { SampleLibrary } = load("../src/lib/audio/samples.ts");
+  const library = new SampleLibrary();
+  let stringsRequests = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url === "/guitar/strings.json") {
+      if (++stringsRequests === 1) return Response.json({ 60: {} });
+      assert.equal(options.cache, "reload");
+    }
+    const bank = JSON.parse(readFileSync(new URL("../public" + url, import.meta.url)));
+    for (const root in bank) bank[root] = bank[root][0];
+    return Response.json(bank);
+  });
+  const context = {
+    async decodeAudioData(bytes) {
+      assert.ok(bytes.byteLength > 100);
+      return { sampleRate: 44100, getChannelData: () => Float32Array.of(.1) };
+    },
+  };
+  const sounds = song.tracks.map(instrumentFor);
+  await library.ready(context, song.tracks, sounds);
+  assert.equal(stringsRequests, 2);
+  for (const [i, track] of song.tracks.entries()) {
+    for (const note of track.notes) {
+      if (!note.isTiedContinuation) assert.ok(library.pick(sounds[i], note).buffer);
+    }
+  }
+  const accent = { ...song.tracks[0].notes[0], velocity: 1, isPalmMuted: false, isDead: false };
+  assert.ok(library.pick("acoustic", accent).buffer);
+});

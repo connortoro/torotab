@@ -28,6 +28,40 @@ function pitchFor(bank: Bank, note: TabNote) {
 
 type BankData = Record<number, string[]>;
 
+function parseBank(name: Bank, data: unknown): BankData {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error(`Invalid ${name} sample bank`);
+  }
+  const bank: BankData = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (!/^(0|[1-9]\d*)$/.test(key) || Number(key) > 127) continue;
+    // One recording per pitch and multiple alternate takes are both supported.
+    const takes = typeof value === "string" ? [value] : value;
+    if (!Array.isArray(takes) || !takes.length ||
+        !takes.every(take => typeof take === "string" && take.trim().length > 0)) {
+      throw new Error(`Invalid ${name} sample at MIDI note ${key}`);
+    }
+    bank[Number(key)] = takes;
+  }
+  if (!Object.keys(bank).length) throw new Error(`Empty ${name} sample bank`);
+  return bank;
+}
+
+async function fetchBank(name: Bank, retry = false): Promise<BankData> {
+  try {
+    const response = await fetch(`/guitar/${name}.json`, {
+      cache: retry ? "reload" : "default",
+    });
+    if (!response.ok) throw new Error(`Could not load ${name} (HTTP ${response.status})`);
+    return parseBank(name, await response.json());
+  } catch (error) {
+    if (retry) throw error;
+    // A transient failure in one part shouldn't interrupt the whole score.
+    await new Promise(resolve => setTimeout(resolve, 250));
+    return fetchBank(name, true);
+  }
+}
+
 export class SampleLibrary {
   private banks = new Map<Bank, Promise<BankData>>();
   private zones = new Map<Bank, Map<number, Zone>>();
@@ -35,10 +69,7 @@ export class SampleLibrary {
   private load(name: Bank): Promise<BankData> {
     const pending = this.banks.get(name);
     if (pending) return pending;
-    const request = fetch(`/guitar/${name}.json`).then(response => {
-      if (!response.ok) throw new Error(`Could not load ${name}`);
-      return response.json();
-    }).catch(error => {
+    const request = fetchBank(name).catch(error => {
       this.banks.delete(name);
       throw error;
     });
@@ -99,7 +130,7 @@ export class SampleLibrary {
     let take = zone.next++ % zone.takes.length;
     if (bank === "acoustic") {
       if (note.velocity < .7 || note.legato || note.isGhost) take = 0;
-      else if (note.velocity >= .95) take = 1;
+      else if (note.velocity >= .95 && zone.takes.length > 1) take = 1;
     }
     const rate = bank === "drums" || bank === "dead" ? 1 : 2 ** ((pitch - zone.root) / 12);
     return { ...zone.takes[take], rate, bank };

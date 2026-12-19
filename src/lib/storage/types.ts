@@ -1,5 +1,6 @@
 export interface StoredTabMeta {
   id: string;
+  videoCount?: number;
   title: string;
   artist: string;
   fileName: string;

@@ -1,3 +1,4 @@
+import type { SyncPoint } from "../videoSync";
 import { Sampler } from "./sampler";
 import { GuitarTone, Instrument, instrumentFor, isGuitar } from "../tab/instruments";
 import type { TabSong, TabTrack } from "../tab/types";
@@ -48,6 +49,10 @@ export class TabPlaybackEngine {
   private trackIndex = 0;
 
   private segments: TempoSegment[] = [];
+  private written: TempoSegment[] = [];
+  private player: YT.Player | null = null;
+  private offset = 0;
+  private pendingSeek: { seconds: number; until: number } | null = null;
   private totalSongSec = 0;
 
   private isPlaying = false;
@@ -76,6 +81,9 @@ export class TabPlaybackEngine {
 
   public loadSong(song: TabSong | null, trackIndex = 0) {
     this.pause();
+    this.player = null;
+    this.pendingSeek = null;
+    this.offset = 0;
     this.synth.resetChannels();
     this.song = song;
     this.sounds = song?.tracks.map(instrumentFor) ?? [];
@@ -103,9 +111,99 @@ export class TabPlaybackEngine {
       this.totalSongSec = accSec;
     }
 
+    this.written = this.segments;
     this.pausedSongSec = 0;
     this.anchorSongSec = 0;
     this.nextMetronomeBeat = 0;
+  }
+
+  // The video and synthesized fallback share a timeline. Between anchors, scale
+  // the written tempo changes proportionally. After the last, retain score tempo.
+  public setPerformance(points: SyncPoint[] = [], player: YT.Player | null = null) {
+    const beat = this.getCurrentBeat();
+    this.pause();
+    this.player = player;
+    this.pendingSeek = null;
+    this.offset = points[0]?.seconds ?? 0;
+    this.segments = this.written;
+    if (points.length > 1) {
+      const anchors = points.map(p => ({
+        ...p, writtenSec: this.beatToSongSec(p.beat),
+      }));
+      const mapped: TempoSegment[] = [];
+      let i = 0;
+      let elapsed = 0;
+      for (const m of this.written) {
+        let startBeat = m.startBeat;
+        while (startBeat < m.endBeat) {
+          while (anchors[i+1]?.beat <= startBeat) i++;
+          const a = anchors[i], b = anchors[i+1];
+          const endBeat = Math.min(m.endBeat, b?.beat ?? Infinity);
+          const bpm = b ? m.bpm * (b.writtenSec - a.writtenSec) / (b.seconds - a.seconds) : m.bpm;
+          // Preserve exact anchor times so a seek to a downbeat never rounds
+          // into the preceding measure after many segments.
+          const endSec = b && endBeat === b.beat
+            ? b.seconds - this.offset
+            : elapsed + (endBeat - startBeat) * 60 / bpm;
+          mapped.push({ ...m, startBeat, endBeat, bpm, startSec: elapsed, endSec });
+          elapsed = endSec;
+          startBeat = endBeat;
+        }
+      }
+      this.segments = mapped;
+    }
+    this.totalSongSec = this.segments.at(-1)?.endSec ?? 0;
+    this.seek(beat);
+    player?.setPlaybackRate(this.tempoScale);
+  }
+
+  private readVideoTime() {
+    const seconds = this.player!.getCurrentTime() - this.offset;
+    // The iframe can report the old position briefly after seekTo, especially
+    // at a loop boundary. Hold the requested beat until the seek is acknowledged.
+    if (this.pendingSeek && performance.now() < this.pendingSeek.until &&
+        Math.abs(seconds - this.pendingSeek.seconds) > .35) return this.pendingSeek.seconds;
+    this.pendingSeek = null;
+    return Math.max(0, Math.min(this.totalSongSec, seconds));
+  }
+
+  public detachPlayer(player: YT.Player) {
+    if (this.player !== player) return;
+    this.setPerformance();
+  }
+
+  public videoStateChanged(player: YT.Player, state: YT.PlayerState) {
+    if (player !== this.player) return;
+    if (state === YT.PlayerState.PLAYING) {
+      this.isPlaying = true;
+      this.watchVideo();
+    } else if (state === YT.PlayerState.PAUSED) {
+      this.pausedSongSec = this.readVideoTime();
+      this.isPlaying = false;
+      this.clearTimer();
+    } else if (state === YT.PlayerState.ENDED) {
+      this.finishVideo();
+    }
+  }
+
+  private watchVideo() {
+    if (this.schedulerTimer !== null) return;
+    this.schedulerTimer = window.setInterval(() => {
+      if (!this.player) return;
+      const sec = this.readVideoTime();
+      if (this.isPlaying && sec >= this.totalSongSec) this.finishVideo();
+    }, 25);
+  }
+
+  private finishVideo() {
+    if (this.loopEnabled) {
+      this.seek(0);
+      this.player?.playVideo();
+    } else {
+      this.pause();
+      this.pausedSongSec = this.totalSongSec;
+      this.onEndedCallback?.();
+    }
   }
 
   public beatToSongSec(beat: number): number {
@@ -162,6 +260,9 @@ export class TabPlaybackEngine {
 
   private getCurrentSongSec(): number {
     if (!this.song || this.totalSongSec <= 0) return 0;
+    if (this.player && (this.isPlaying || this.player.getPlayerState() === YT.PlayerState.PAUSED)) {
+      return this.readVideoTime();
+    }
     if (!this.isPlaying) return this.pausedSongSec;
 
     const elapsedAudio = Math.max(0, this.synth.currentTime - this.anchorAudioTime);
@@ -208,7 +309,9 @@ export class TabPlaybackEngine {
 
   public setTempoScale(scale: number) {
     const clamped = Math.max(0.25, Math.min(2.0, scale));
-    if (this.isPlaying) {
+    if (this.player) {
+      this.player.setPlaybackRate(clamped);
+    } else if (this.isPlaying) {
       this.anchorSongSec = this.getCurrentSongSec();
       this.anchorAudioTime = this.synth.currentTime;
     }
@@ -248,6 +351,9 @@ export class TabPlaybackEngine {
 
   public getBaseBpmAtBeat(beat: number): number {
     if (!this.song || this.song.measures.length === 0) return 120;
+    if (this.segments !== this.written) {
+      return this.segments.find(s => s.endBeat > beat)?.bpm ?? this.segments.at(-1)!.bpm;
+    }
     const mIdx = this.getMeasureAtBeat(beat);
     return this.song.measures[mIdx]?.bpm || this.song.initialBpm || 120;
   }
@@ -258,6 +364,18 @@ export class TabPlaybackEngine {
     const sec = this.beatToSongSec(clampedBeat);
     this.pausedSongSec = sec;
     this.anchorSongSec = sec;
+    if (this.player) {
+      this.pendingSeek = { seconds: sec, until: performance.now() + 1200 };
+      const state = this.player.getPlayerState();
+      // seekTo on a fresh iframe can implicitly start playback. Queue the
+      // position instead until the listener actually presses Play.
+      if (!this.isPlaying && (state === YT.PlayerState.UNSTARTED || state === YT.PlayerState.CUED || state === YT.PlayerState.ENDED)) {
+        this.player.cueVideoById(this.player.getVideoData().video_id, sec + this.offset);
+      } else {
+        this.player.seekTo(sec + this.offset, true);
+      }
+      return;
+    }
     if (this.isPlaying) {
       this.synth.stopAll();
       this.anchorAudioTime = this.synth.currentTime;
@@ -268,6 +386,14 @@ export class TabPlaybackEngine {
 
   public async play() {
     if (!this.song || this.getIsPlaying()) return;
+    if (this.player) {
+      if (this.pausedSongSec >= this.totalSongSec - .01) this.seek(0);
+      this.isPlaying = true;
+      this.player.playVideo();
+      this.player.setPlaybackRate(this.tempoScale);
+      this.watchVideo();
+      return;
+    }
     const request = this.pendingStart = Symbol();
     try {
       await this.synth.ready(this.song.tracks, this.sounds);
@@ -297,10 +423,16 @@ export class TabPlaybackEngine {
 
   public pause() {
     this.pendingStart = null;
-    if (!this.isPlaying) return;
-    this.pausedSongSec = this.getCurrentSongSec();
-    this.isPlaying = false;
-    this.synth.stopAll();
+    if (this.isPlaying) {
+      this.pausedSongSec = this.getCurrentSongSec();
+      this.isPlaying = false;
+      if (this.player) this.player.pauseVideo();
+      else this.synth.stopAll();
+    }
+    this.clearTimer();
+  }
+
+  private clearTimer() {
     if (this.schedulerTimer !== null) {
       window.clearInterval(this.schedulerTimer);
       this.schedulerTimer = null;

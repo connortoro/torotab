@@ -1,0 +1,4 @@
+interface:
+  display_name: "YouTube to ToroTab"
+  short_description: "Transcribe, sync, and publish YouTube guitar performances"
+  default_prompt: "Use $youtube-to-tab to transcribe this YouTube performance, sync it to the recording, and publish it to my ToroTab library."

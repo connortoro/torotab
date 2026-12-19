@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Loader2, Music2, Search, X } from "lucide-react";
+import { Check, Loader2, Music2, Youtube, Search, X } from "lucide-react";
 import { StoredTabMeta } from "@/lib/storage/types";
 
 interface TabSearchModalProps {
@@ -183,12 +183,12 @@ export const TabSearchModal: React.FC<TabSearchModalProps> = ({
                           : "text-fg-1 hover:bg-fg-0/[0.05] hover:text-fg-0"
                       }`}
                     >
-                      <Music2
+                      {tab.videoCount ? <Youtube aria-label="YouTube" className="h-4 w-4 shrink-0 text-red-500" /> : <Music2
                         className={`h-4 w-4 shrink-0 ${
                           isActive ? "text-amber" : "text-fg-3"
                         }`}
                         strokeWidth={1.75}
-                      />
+                      />}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-[13.5px] font-medium text-fg-0">

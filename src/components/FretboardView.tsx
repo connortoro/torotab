@@ -170,11 +170,11 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
       ctx.fillStyle = c.inlay;
       for (let f = 1; f <= NUM_FRETS; f++) {
         const cx = getFretCenterX(f);
-        if (SINGLE_INLAYS.has(f)) {
+        if (SINGLE_INLAYS.has(f + track.capo)) {
           ctx.beginPath();
           ctx.arc(cx, midY, 4, 0, Math.PI * 2);
           ctx.fill();
-        } else if (DOUBLE_INLAYS.has(f)) {
+        } else if (DOUBLE_INLAYS.has(f + track.capo)) {
           const offset = stringSpacing * 1.05;
           ctx.beginPath();
           ctx.arc(cx, midY - offset, 4, 0, Math.PI * 2);
@@ -204,6 +204,12 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         ctx.moveTo(stringGutterEdge, sy);
         ctx.lineTo(bridgeX, sy);
         ctx.stroke();
+      }
+
+      // Fret zero is the capo. Inlays above use physical fret numbers.
+      if (track.capo > 0) {
+        ctx.fillStyle = c.accent;
+        ctx.fillRect(nutX - 3, 4, 6, boardHeight - 8);
       }
 
       // 5. Find active, holding, and upcoming notes

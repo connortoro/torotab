@@ -382,17 +382,23 @@ export const TabSheet: React.FC<TabSheetProps> = ({
       const scrollOffset = canvasRect.top - outerRect.top;
 
       // Smoothly auto-scroll window when playing moves to a new row
+      if (!isPlaying) lastFollowedRowRef.current = -1;
       if (isPlaying && activeRowIdx !== lastFollowedRowRef.current) {
         lastFollowedRowRef.current = activeRowIdx;
         const rowTopPage =
           window.scrollY + outerRect.top + TOP_CANVAS_PAD + activeRowIdx * ROW_STRIDE;
         const rowBottomPage = rowTopPage + ROW_HEIGHT;
-        const safeTop = window.scrollY + 32;
+        const panel = outerEl.closest(".flex-col")?.querySelector("[data-performance]");
+        const panelHeight = panel?.getBoundingClientRect().height ?? 0;
+        const inset = panelHeight ? panelHeight + 12 : 32;
+        const safeTop = window.scrollY + inset;
         const safeBottom = window.scrollY + window.innerHeight - 116;
 
         if (rowTopPage < safeTop || rowBottomPage > safeBottom) {
+          // Use less padding when the enlarged video leaves just one row visible.
+          const padding = Math.max(0, Math.min(40, safeBottom - safeTop - ROW_HEIGHT));
           window.scrollTo({
-            top: Math.max(0, rowTopPage - 72),
+            top: Math.max(0, rowTopPage - inset - padding),
             behavior: "smooth",
           });
         }
