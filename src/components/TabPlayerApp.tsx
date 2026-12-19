@@ -802,7 +802,7 @@ export const TabPlayerApp: React.FC = () => {
     void engine.togglePlay().catch((error) => {
       console.error("Playback failed", error);
       setIsPlaying(false);
-      setError(videoReady ? "Couldn’t start YouTube playback." : "Couldn’t load the instruments. Press play to retry.");
+      setError(videoReady ? "Couldn’t start video playback." : "Couldn’t load the instruments. Press play to retry.");
     }).finally(() => setLoadingSounds(engine.getIsLoadingSounds()));
     setLoadingSounds(engine.getIsLoadingSounds());
     const playing = engine.getIsPlaying();

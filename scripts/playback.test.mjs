@@ -251,3 +251,54 @@ test("Canon accepts single recordings and reloads malformed sample data before c
   const accent = { ...song.tracks[0].notes[0], velocity: 1, isPalmMuted: false, isDead: false };
   assert.ok(library.pick("acoustic", accent).buffer);
 });
+
+test("Instagram links share a stable ID separate from YouTube and sync the capo-six reel", async () => {
+  const { performanceId } = load("../src/lib/videoSync.ts");
+  const sync = JSON.parse(readFileSync(new URL("fixtures/cannonball.json", import.meta.url)));
+  const score = await parseTabBytes(readFileSync(new URL("fixtures/cannonball.gp5", import.meta.url)));
+  for (const path of ["p", "reel", "reels"]) {
+    assert.equal(performanceId(`https://www.instagram.com/${path}/DdTcnAmCDEn/?igsh=123`), sync.videoId);
+  }
+  assert.equal(performanceId("https://instagram.com.example.com/p/DdTcnAmCDEn/"), null);
+  assert.equal(performanceId("https://youtu.be/DdTcnAmCDEn"), "DdTcnAmCDEn");
+  assert.equal(validVideo(sync, score.totalBeats), true);
+  assert.equal(validVideo({ ...sync, videoId: "instagram:../bad" }, score.totalBeats), false);
+  assert.equal(score.tracks[0].capo, 6);
+  assert.equal(score.tracks[0].notes[0].midi, 46);
+  const engine = new TabPlaybackEngine();
+  engine.loadSong(score);
+  let time = 0;
+  engine.setPerformance(sync.points, {
+    getPlayerState: () => 2, getCurrentTime: () => time,
+    seekTo(seconds) { time = seconds; }, setPlaybackRate() {}, pauseVideo() {},
+  });
+  for (const {beat, seconds} of sync.points) {
+    engine.seek(beat);
+    assert.ok(Math.abs(time - seconds) < 1e-6);
+    assert.ok(Math.abs(engine.getCurrentBeat() - beat) < 1e-6);
+  }
+  engine.destroy();
+});
+
+test("Instagram resolver redirects only to signed media hosts and never caches the redirect", async t => {
+  const app = createJiti(import.meta.url, { alias: { "@": new URL("../src", import.meta.url).pathname } });
+  const { GET } = app("../src/app/api/instagram/route.ts");
+  const request = id => new Request("https://example.org/api/instagram?id=" + encodeURIComponent(id));
+  const media = "https://scontent.cdninstagram.com/path/video.mp4?a=1&b=2";
+  let url = media;
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => {
+    const payload = JSON.stringify({video_url: url}).replaceAll("/", "\\/");
+    return new Response(JSON.stringify(payload));
+  });
+  assert.equal((await GET(request("instagram:../bad"))).status, 400);
+  assert.equal(fetchMock.mock.callCount(), 0);
+  const link = request("instagram:DdTcnAmCDEn");
+  const response = await GET(link);
+  assert.equal(response.status, 307);
+  assert.equal(response.headers.get("location"), media);
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  url = "https://cdninstagram.com.example.org/bad";
+  assert.equal((await GET(link)).status, 502);
+  url = null;
+  assert.equal((await GET(link)).status, 502);
+});

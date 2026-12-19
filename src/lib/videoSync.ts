@@ -1,7 +1,7 @@
 export interface SyncPoint {
   /** Quarter notes from the start of the parsed score, including fractional beats. */
   beat: number;
-  /** Absolute YouTube time at normal speed. */
+  /** Absolute video time at normal speed. */
   seconds: number;
 }
 
@@ -43,10 +43,26 @@ export function youtubeId(input: string): string | null {
   }
 }
 
+// Keep bare IDs for existing YouTube links. Instagram shortcodes can look identical.
+export const instagramId = /^instagram:([\w-]{5,20})$/;
+
+export function performanceId(input: string): string | null {
+  const youtube = youtubeId(input);
+  if (youtube) return youtube;
+  try {
+    const url = new URL(input);
+    if (!/^https?:$/.test(url.protocol) || !/^(www\.|m\.)?instagram\.com$/.test(url.hostname)) return null;
+    const match = /^\/(?:p|reels?)\/([\w-]{5,20})\/?$/.exec(url.pathname);
+    return match ? "instagram:" + match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
 export function validVideo(video: PerformanceVideo, totalBeats: number): boolean {
   return (
     typeof video?.videoId === "string" &&
-    idPattern.test(video.videoId) &&
+    (idPattern.test(video.videoId) || instagramId.test(video.videoId)) &&
     Array.isArray(video.points) &&
     video.points.length <= 20000 &&
     video.points[0]?.beat === 0 &&

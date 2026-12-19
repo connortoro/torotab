@@ -1,3 +1,4 @@
+import type { PerformancePlayer } from "@/lib/audio/playbackEngine";
 import { useEffect, useRef } from "react";
 
 let api: Promise<void> | undefined;
@@ -16,10 +17,10 @@ function loadApi() {
   }));
 }
 
-interface Props {
+export interface Props {
   videoId: string;
-  onReady: (player: YT.Player | null) => void;
-  onState: (player: YT.Player, state: YT.PlayerState) => void;
+  onReady: (player: PerformancePlayer | null) => void;
+  onState: (player: PerformancePlayer, state: YT.PlayerState) => void;
   onError: (message: string, unavailable?: boolean) => void;
   onRate: (rate: number) => void;
 }

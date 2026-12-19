@@ -1,0 +1,373 @@
+{
+  "videoId": "instagram:DdTcnAmCDEn",
+  "points": [
+    {
+      "beat": 0,
+      "seconds": 0
+    },
+    {
+      "beat": 0.5,
+      "seconds": 0.43
+    },
+    {
+      "beat": 0.75,
+      "seconds": 0.61
+    },
+    {
+      "beat": 1.0,
+      "seconds": 0.832
+    },
+    {
+      "beat": 1.25,
+      "seconds": 1.008
+    },
+    {
+      "beat": 1.5,
+      "seconds": 1.24
+    },
+    {
+      "beat": 1.75,
+      "seconds": 1.42
+    },
+    {
+      "beat": 2.0,
+      "seconds": 1.652
+    },
+    {
+      "beat": 2.5,
+      "seconds": 2.054
+    },
+    {
+      "beat": 3.0,
+      "seconds": 2.464
+    },
+    {
+      "beat": 3.25,
+      "seconds": 2.664
+    },
+    {
+      "beat": 3.5,
+      "seconds": 2.878
+    },
+    {
+      "beat": 3.75,
+      "seconds": 3.066
+    },
+    {
+      "beat": 4.0,
+      "seconds": 3.282
+    },
+    {
+      "beat": 4.25,
+      "seconds": 3.494
+    },
+    {
+      "beat": 5.0,
+      "seconds": 4.106
+    },
+    {
+      "beat": 5.5,
+      "seconds": 4.48
+    },
+    {
+      "beat": 6.0,
+      "seconds": 4.9
+    },
+    {
+      "beat": 6.5,
+      "seconds": 5.296
+    },
+    {
+      "beat": 6.75,
+      "seconds": 5.51
+    },
+    {
+      "beat": 7.0,
+      "seconds": 5.716
+    },
+    {
+      "beat": 8.0,
+      "seconds": 6.514
+    },
+    {
+      "beat": 8.5,
+      "seconds": 6.91
+    },
+    {
+      "beat": 8.75,
+      "seconds": 7.11
+    },
+    {
+      "beat": 9.0,
+      "seconds": 7.312
+    },
+    {
+      "beat": 9.25,
+      "seconds": 7.524
+    },
+    {
+      "beat": 9.5,
+      "seconds": 7.708
+    },
+    {
+      "beat": 9.75,
+      "seconds": 7.93
+    },
+    {
+      "beat": 10.0,
+      "seconds": 8.144
+    },
+    {
+      "beat": 10.5,
+      "seconds": 8.548
+    },
+    {
+      "beat": 11.0,
+      "seconds": 8.95
+    },
+    {
+      "beat": 11.25,
+      "seconds": 9.152
+    },
+    {
+      "beat": 11.5,
+      "seconds": 9.304
+    },
+    {
+      "beat": 11.75,
+      "seconds": 9.53
+    },
+    {
+      "beat": 12.0,
+      "seconds": 9.758
+    },
+    {
+      "beat": 12.25,
+      "seconds": 9.982
+    },
+    {
+      "beat": 13.0,
+      "seconds": 10.58
+    },
+    {
+      "beat": 13.5,
+      "seconds": 10.962
+    },
+    {
+      "beat": 14.0,
+      "seconds": 11.39
+    },
+    {
+      "beat": 14.5,
+      "seconds": 11.822
+    },
+    {
+      "beat": 14.75,
+      "seconds": 11.98
+    },
+    {
+      "beat": 15.0,
+      "seconds": 12.188
+    },
+    {
+      "beat": 16.0,
+      "seconds": 13.02
+    },
+    {
+      "beat": 16.5,
+      "seconds": 13.398
+    },
+    {
+      "beat": 16.75,
+      "seconds": 13.61
+    },
+    {
+      "beat": 17.0,
+      "seconds": 13.82
+    },
+    {
+      "beat": 17.25,
+      "seconds": 14.032
+    },
+    {
+      "beat": 17.5,
+      "seconds": 14.216
+    },
+    {
+      "beat": 17.75,
+      "seconds": 14.428
+    },
+    {
+      "beat": 18.0,
+      "seconds": 14.608
+    },
+    {
+      "beat": 18.25,
+      "seconds": 14.756
+    },
+    {
+      "beat": 18.5,
+      "seconds": 15.034
+    },
+    {
+      "beat": 19.0,
+      "seconds": 15.442
+    },
+    {
+      "beat": 19.25,
+      "seconds": 15.558
+    },
+    {
+      "beat": 19.5,
+      "seconds": 15.822
+    },
+    {
+      "beat": 20.0,
+      "seconds": 16.244
+    },
+    {
+      "beat": 20.5,
+      "seconds": 16.644
+    },
+    {
+      "beat": 21.0,
+      "seconds": 17.074
+    },
+    {
+      "beat": 21.5,
+      "seconds": 17.454
+    },
+    {
+      "beat": 21.75,
+      "seconds": 17.644
+    },
+    {
+      "beat": 22.0,
+      "seconds": 17.882
+    },
+    {
+      "beat": 22.25,
+      "seconds": 18.082
+    },
+    {
+      "beat": 22.5,
+      "seconds": 18.268
+    },
+    {
+      "beat": 22.75,
+      "seconds": 18.478
+    },
+    {
+      "beat": 23.0,
+      "seconds": 18.674
+    },
+    {
+      "beat": 23.25,
+      "seconds": 18.86
+    },
+    {
+      "beat": 23.5,
+      "seconds": 19.05
+    },
+    {
+      "beat": 23.75,
+      "seconds": 19.258
+    },
+    {
+      "beat": 24.0,
+      "seconds": 19.476
+    },
+    {
+      "beat": 24.25,
+      "seconds": 19.704
+    },
+    {
+      "beat": 24.5,
+      "seconds": 19.882
+    },
+    {
+      "beat": 25.0,
+      "seconds": 20.304
+    },
+    {
+      "beat": 26.0,
+      "seconds": 21.096
+    },
+    {
+      "beat": 26.5,
+      "seconds": 21.524
+    },
+    {
+      "beat": 26.75,
+      "seconds": 21.7
+    },
+    {
+      "beat": 27.0,
+      "seconds": 21.88
+    },
+    {
+      "beat": 27.25,
+      "seconds": 22.09
+    },
+    {
+      "beat": 27.5,
+      "seconds": 22.326
+    },
+    {
+      "beat": 27.75,
+      "seconds": 22.5
+    },
+    {
+      "beat": 28.0,
+      "seconds": 22.696
+    },
+    {
+      "beat": 28.5,
+      "seconds": 23.128
+    },
+    {
+      "beat": 29.0,
+      "seconds": 23.538
+    },
+    {
+      "beat": 29.5,
+      "seconds": 23.962
+    },
+    {
+      "beat": 29.75,
+      "seconds": 24.184
+    },
+    {
+      "beat": 30.0,
+      "seconds": 24.39
+    },
+    {
+      "beat": 30.25,
+      "seconds": 24.6
+    },
+    {
+      "beat": 30.5,
+      "seconds": 24.78
+    },
+    {
+      "beat": 30.75,
+      "seconds": 24.968
+    },
+    {
+      "beat": 31.25,
+      "seconds": 25.364
+    },
+    {
+      "beat": 31.5,
+      "seconds": 25.578
+    },
+    {
+      "beat": 31.75,
+      "seconds": 25.77
+    },
+    {
+      "beat": 32.0,
+      "seconds": 25.941
+    }
+  ]
+}

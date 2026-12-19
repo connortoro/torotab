@@ -3,6 +3,13 @@ import { Sampler } from "./sampler";
 import { GuitarTone, Instrument, instrumentFor, isGuitar } from "../tab/instruments";
 import type { TabSong, TabTrack } from "../tab/types";
 
+// Match the iframe event codes without requiring the YouTube script for native video.
+export enum PlayerState { UNSTARTED = -1, ENDED = 0, PLAYING = 1, PAUSED = 2, CUED = 5 }
+
+export type PerformancePlayer = Pick<YT.Player,
+  "getCurrentTime" | "getPlayerState" | "playVideo" | "pauseVideo" | "seekTo" | "setPlaybackRate"
+> & Partial<Pick<YT.Player, "cueVideoById" | "getVideoData">>;
+
 export const DEFAULT_BACKING = .25;
 
 // Spread a chord over the pick stroke, keeping the first string on the beat.
@@ -50,7 +57,7 @@ export class TabPlaybackEngine {
 
   private segments: TempoSegment[] = [];
   private written: TempoSegment[] = [];
-  private player: YT.Player | null = null;
+  private player: PerformancePlayer | null = null;
   private offset = 0;
   private pendingSeek: { seconds: number; until: number } | null = null;
   private totalSongSec = 0;
@@ -119,7 +126,7 @@ export class TabPlaybackEngine {
 
   // The video and synthesized fallback share a timeline. Between anchors, scale
   // the written tempo changes proportionally. After the last, retain score tempo.
-  public setPerformance(points: SyncPoint[] = [], player: YT.Player | null = null) {
+  public setPerformance(points: SyncPoint[] = [], player: PerformancePlayer | null = null) {
     const beat = this.getCurrentBeat();
     this.pause();
     this.player = player;
@@ -167,21 +174,21 @@ export class TabPlaybackEngine {
     return Math.max(0, Math.min(this.totalSongSec, seconds));
   }
 
-  public detachPlayer(player: YT.Player) {
+  public detachPlayer(player: PerformancePlayer) {
     if (this.player !== player) return;
     this.setPerformance();
   }
 
-  public videoStateChanged(player: YT.Player, state: YT.PlayerState) {
+  public videoStateChanged(player: PerformancePlayer, state: YT.PlayerState) {
     if (player !== this.player) return;
-    if (state === YT.PlayerState.PLAYING) {
+    if (state === PlayerState.PLAYING) {
       this.isPlaying = true;
       this.watchVideo();
-    } else if (state === YT.PlayerState.PAUSED) {
+    } else if (state === PlayerState.PAUSED) {
       this.pausedSongSec = this.readVideoTime();
       this.isPlaying = false;
       this.clearTimer();
-    } else if (state === YT.PlayerState.ENDED) {
+    } else if (state === PlayerState.ENDED) {
       this.finishVideo();
     }
   }
@@ -260,7 +267,7 @@ export class TabPlaybackEngine {
 
   private getCurrentSongSec(): number {
     if (!this.song || this.totalSongSec <= 0) return 0;
-    if (this.player && (this.isPlaying || this.player.getPlayerState() === YT.PlayerState.PAUSED)) {
+    if (this.player && (this.isPlaying || this.player.getPlayerState() === PlayerState.PAUSED)) {
       return this.readVideoTime();
     }
     if (!this.isPlaying) return this.pausedSongSec;
@@ -369,7 +376,7 @@ export class TabPlaybackEngine {
       const state = this.player.getPlayerState();
       // seekTo on a fresh iframe can implicitly start playback. Queue the
       // position instead until the listener actually presses Play.
-      if (!this.isPlaying && (state === YT.PlayerState.UNSTARTED || state === YT.PlayerState.CUED || state === YT.PlayerState.ENDED)) {
+      if (this.player.cueVideoById && this.player.getVideoData && !this.isPlaying && (state === PlayerState.UNSTARTED || state === PlayerState.CUED || state === PlayerState.ENDED)) {
         this.player.cueVideoById(this.player.getVideoData().video_id, sec + this.offset);
       } else {
         this.player.seekTo(sec + this.offset, true);

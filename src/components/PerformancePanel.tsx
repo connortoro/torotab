@@ -1,7 +1,8 @@
+import { InstagramPlayer } from "./InstagramPlayer";
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Youtube } from "lucide-react";
-import { TabPlaybackEngine } from "@/lib/audio/playbackEngine";
-import { PerformanceVideo, youtubeId, youtubeStart } from "@/lib/videoSync";
+import { ChevronDown, ChevronUp, Instagram, Video, Youtube } from "lucide-react";
+import { PerformancePlayer, PlayerState, TabPlaybackEngine } from "@/lib/audio/playbackEngine";
+import { PerformanceVideo, performanceId, validVideo, youtubeStart } from "@/lib/videoSync";
 import { YouTubePlayer } from "./YouTubePlayer";
 
 const button =
@@ -30,7 +31,7 @@ export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSa
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const player = useRef<YT.Player | null>(null);
+  const player = useRef<PerformancePlayer | null>(null);
   const mounted = useRef(false);
   const video = videos?.[index];
 
@@ -66,7 +67,7 @@ export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSa
     if (!el || collapsed) return;
     const measure = () => {
       // Keep the video 16:9 and leave space for the sheet and transport.
-      const limit = Math.min((el.clientWidth * 9) / 16, window.innerHeight * 0.56);
+      const limit = video?.videoId.startsWith("instagram:") ? window.innerHeight * 0.56 : Math.min((el.clientWidth * 9) / 16, window.innerHeight * 0.56);
       setMaxHeight(Math.max(200, Math.floor(limit)));
       setDefaultHeight(Math.round(window.innerHeight * 0.42));
     };
@@ -83,17 +84,28 @@ export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSa
   const clampHeight = (value: number) => Math.max(200, Math.min(maxHeight, Math.round(value)));
   const videoHeight = clampHeight(height ?? defaultHeight);
 
-  async function attach(url: string) {
-    const videoId = youtubeId(url);
-    if (!videoId) return setError("Enter a valid YouTube URL.");
+  async function attach(data: FormData) {
+    const url = String(data.get("url"));
+    const videoId = performanceId(url);
+    if (!videoId) return setError("Enter a valid YouTube or Instagram URL.");
     setSaving(true);
     setError("");
     try {
+      let points = [{ beat: 0, seconds: youtubeStart(url) }];
+      const file = data.get("sync");
+      if (file instanceof File && file.size) {
+        if (file.size > 1000000) return setError("Choose a sync file under 1 MB.");
+        const sync = await file.text().then(JSON.parse).catch(() => null);
+        if (!validVideo(sync, Infinity) || sync.videoId !== videoId)
+          return setError("Choose a valid sync JSON file for this video.");
+        points = sync.points;
+      }
       const res = await fetch(endpoint, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ videoId, points: [{ beat: 0, seconds: youtubeStart(url) }] }),
+        body: JSON.stringify({ videoId, points }),
       });
+      if (res.status === 400) return setError("Check that the sync points fit this tab.");
       if (!res.ok) throw new Error();
       const items: PerformanceVideo[] = await res.json();
       if (!mounted.current) return;
@@ -109,6 +121,8 @@ export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSa
     }
   }
 
+  const instagram = video?.videoId.startsWith("instagram:");
+  const Player = instagram ? InstagramPlayer : YouTubePlayer;
   if (!video) {
     return (
       <div className="text-center text-xs text-fg-2">
@@ -118,7 +132,7 @@ export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSa
               className="mx-auto max-w-lg"
               onSubmit={(e) => {
                 e.preventDefault();
-                void attach(String(new FormData(e.currentTarget).get("url")));
+                void attach(new FormData(e.currentTarget));
               }}
             >
               <div className="flex gap-2">
@@ -127,7 +141,7 @@ export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSa
                   name="url"
                   autoFocus
                   required
-                  placeholder="Paste a YouTube URL"
+                  placeholder="Paste a YouTube or Instagram URL"
                 />
                 <button className={button} disabled={saving}>
                   Attach
@@ -144,11 +158,15 @@ export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSa
                   Cancel
                 </button>
               </div>
-              <p className="mt-2">The tab follows the written tempo starting at the link’s timestamp.</p>
+              <label className="mt-2 flex items-center gap-2">
+                Sync map (optional)
+                <input type="file" name="sync" accept=".json" className="min-w-0 flex-1 file:mr-2 file:cursor-pointer file:underline" />
+              </label>
+              <p className="mt-2">Without a map, playback follows the written tempo.</p>
             </form>
           ) : (
             <button className={button} onClick={() => setAdding(true)}>
-              <Youtube size={16} /> Add YouTube
+              <Video size={16} /> Add video
             </button>
           ))}
         {error && <p role="alert">{error}</p>}
@@ -163,7 +181,7 @@ export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSa
     >
       <div ref={frame} hidden={collapsed}>
         <div className="mx-auto max-w-full" style={{ height: videoHeight, width: (videoHeight * 16) / 9 }}>
-          <YouTubePlayer
+          <Player
             key={video.videoId}
             videoId={video.videoId}
             onReady={(p) => {
@@ -189,14 +207,18 @@ export function PerformancePanel({ id, hasVideo, engine, onStatus, onTempo, onSa
               if (rate !== engine.getTempoScale()) onTempo(rate);
             }}
             onState={(p, state) => {
-              if (state === YT.PlayerState.PLAYING) setError("");
+              if (state === PlayerState.PLAYING) setError("");
               engine.videoStateChanged(p, state);
             }}
           />
         </div>
       </div>
       <div className="relative flex items-center gap-2 px-1">
-        <Youtube className="ml-1 text-red-500" size={18} />
+        {instagram ? (
+          <a href={`https://www.instagram.com/p/${video.videoId.split(":")[1]}/`} target="_blank" rel="noreferrer" aria-label="Open on Instagram">
+            <Instagram className="ml-1 text-pink-500" size={18} />
+          </a>
+        ) : <Youtube className="ml-1 text-red-500" size={18} />}
         {videos && videos.length > 1 && (
           <select
             className={field}
