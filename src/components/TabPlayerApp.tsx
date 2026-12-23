@@ -1440,7 +1440,17 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
             {song ? song.title : "No tab loaded"}
           </h1>
           {song && (
-            <p className="mt-2 text-[15px] text-fg-1">{song.artist}</p>
+            <p className="mt-2 text-[15px] text-fg-1">
+              {song.artist}
+              {activeTrack && activeTrack.capo > 0 && (
+                <>
+                  {song.artist && (
+                    <span className="mx-2 text-fg-3">·</span>
+                  )}
+                  <span className="text-fg-2">Capo {activeTrack.capo}</span>
+                </>
+              )}
+            </p>
           )}
         </div>
 
@@ -1489,12 +1499,6 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
                 onTempo={updateTempoScale}
                 onSaved={handleVideoSaved}
               />
-            )}
-            {activeTrack.capo > 0 && (
-              <p className="text-sm text-fg-2">
-                <strong className="text-fg">Capo on fret {activeTrack.capo}</strong>
-                {" · "}Count frets from the capo. 0 means an open string.
-              </p>
             )}
             {showFretboard && (
               <section className="paper-card h-[148px] overflow-hidden rounded-xl border border-line bg-ink-1 sm:h-[164px]">
