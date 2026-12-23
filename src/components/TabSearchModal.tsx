@@ -2,6 +2,11 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, Music2, Video, Search, X } from "lucide-react";
+import {
+  fetchTabList,
+  getCachedTabList,
+  prefetchTabBundle,
+} from "@/lib/storage/tabCache";
 import { StoredTabMeta } from "@/lib/storage/types";
 
 interface TabSearchModalProps {
@@ -12,36 +17,44 @@ interface TabSearchModalProps {
   refreshKey: number;
 }
 
-export const TabSearchModal: React.FC<TabSearchModalProps> = ({
+export const TabSearchModal: React.FC<TabSearchModalProps> = React.memo(function TabSearchModal({
   open,
   onClose,
   onSelect,
   activeTabId,
   refreshKey,
-}) => {
+}) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState("");
-  const [tabs, setTabs] = useState<StoredTabMeta[]>([]);
+  const [tabs, setTabs] = useState<StoredTabMeta[]>(() => getCachedTabList() ?? []);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [highlightIndex, setHighlightIndex] = useState(0);
+  const lastRefreshKeyRef = useRef(refreshKey);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setLoading(true);
+    const cached = getCachedTabList();
+    const needsForce = refreshKey !== lastRefreshKeyRef.current;
+    lastRefreshKeyRef.current = refreshKey;
+
+    if (cached && cached.length > 0) {
+      setTabs(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
 
-    fetch("/api/tabs", { cache: "no-store" })
-      .then(async (res) => {
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Failed to load library.");
+    fetchTabList({ forceRefresh: needsForce })
+      .then((fresh) => {
         if (!cancelled) {
-          setTabs(Array.isArray(data.tabs) ? data.tabs : []);
+          setTabs(fresh);
         }
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!cancelled && (!cached || cached.length === 0)) {
           setError(
             err instanceof Error ? err.message : "Failed to load library."
           );
@@ -77,6 +90,15 @@ export const TabSearchModal: React.FC<TabSearchModalProps> = ({
   useEffect(() => {
     setHighlightIndex(0);
   }, [query]);
+
+  // Prefetch the currently highlighted tab so Enter/Click is instant (0ms!)
+  useEffect(() => {
+    if (!open) return;
+    const highlighted = filtered[highlightIndex];
+    if (highlighted && highlighted.id !== activeTabId) {
+      prefetchTabBundle(highlighted.id);
+    }
+  }, [open, filtered, highlightIndex, activeTabId]);
 
   useEffect(() => {
     if (!open) return;
@@ -175,7 +197,13 @@ export const TabSearchModal: React.FC<TabSearchModalProps> = ({
                   <li key={tab.id} role="option" aria-selected={isActive}>
                     <button
                       type="button"
-                      onMouseEnter={() => setHighlightIndex(idx)}
+                      onMouseEnter={() => {
+                        setHighlightIndex(idx);
+                        if (!isActive) prefetchTabBundle(tab.id);
+                      }}
+                      onFocus={() => {
+                        if (!isActive) prefetchTabBundle(tab.id);
+                      }}
                       onClick={() => onSelect(tab)}
                       className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors duration-100 cursor-pointer ${
                         isHighlighted
@@ -183,12 +211,16 @@ export const TabSearchModal: React.FC<TabSearchModalProps> = ({
                           : "text-fg-1 hover:bg-fg-0/[0.05] hover:text-fg-0"
                       }`}
                     >
-                      {tab.videoCount ? <Video aria-label="Video" className="h-4 w-4 shrink-0 text-red-500" /> : <Music2
-                        className={`h-4 w-4 shrink-0 ${
-                          isActive ? "text-amber" : "text-fg-3"
-                        }`}
-                        strokeWidth={1.75}
-                      />}
+                      {tab.videoCount ? (
+                        <Video aria-label="Video" className="h-4 w-4 shrink-0 text-red-500" />
+                      ) : (
+                        <Music2
+                          className={`h-4 w-4 shrink-0 ${
+                            isActive ? "text-amber" : "text-fg-3"
+                          }`}
+                          strokeWidth={1.75}
+                        />
+                      )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-[13.5px] font-medium text-fg-0">
@@ -231,4 +263,4 @@ export const TabSearchModal: React.FC<TabSearchModalProps> = ({
       </div>
     </div>
   );
-};
+});

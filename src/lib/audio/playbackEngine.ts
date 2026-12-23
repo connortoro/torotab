@@ -60,6 +60,12 @@ export class TabPlaybackEngine {
   private player: PerformancePlayer | null = null;
   private offset = 0;
   private pendingSeek: { seconds: number; until: number } | null = null;
+  private deferredCueSec: number | null = null;
+  private deferredCueTimer: number | null = null;
+  private lastVideoSeekAt = 0;
+  private trailingSeekTimer: number | null = null;
+  private lastVideoRawTime = -1;
+  private lastVideoSampleAt = 0;
   private totalSongSec = 0;
 
   private isPlaying = false;
@@ -81,6 +87,32 @@ export class TabPlaybackEngine {
   private schedulerTimer: number | null = null;
 
   private onEndedCallback: (() => void) | null = null;
+  private listeners = new Set<() => void>();
+
+  public subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notify() {
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+
+  private clearSeekTimers() {
+    if (this.deferredCueTimer !== null) {
+      clearTimeout(this.deferredCueTimer);
+      this.deferredCueTimer = null;
+    }
+    this.deferredCueSec = null;
+    if (this.trailingSeekTimer !== null) {
+      clearTimeout(this.trailingSeekTimer);
+      this.trailingSeekTimer = null;
+    }
+  }
 
   public setOnEnded(cb: (() => void) | null) {
     this.onEndedCallback = cb;
@@ -88,8 +120,11 @@ export class TabPlaybackEngine {
 
   public loadSong(song: TabSong | null, trackIndex = 0) {
     this.pause();
+    this.clearSeekTimers();
     this.player = null;
     this.pendingSeek = null;
+    this.lastVideoRawTime = -1;
+    this.lastVideoSampleAt = 0;
     this.offset = 0;
     this.synth.resetChannels();
     this.song = song;
@@ -122,6 +157,7 @@ export class TabPlaybackEngine {
     this.pausedSongSec = 0;
     this.anchorSongSec = 0;
     this.nextMetronomeBeat = 0;
+    this.notify();
   }
 
   // The video and synthesized fallback share a timeline. Between anchors, scale
@@ -129,8 +165,11 @@ export class TabPlaybackEngine {
   public setPerformance(points: SyncPoint[] = [], player: PerformancePlayer | null = null) {
     const beat = this.getCurrentBeat();
     this.pause();
+    this.clearSeekTimers();
     this.player = player;
     this.pendingSeek = null;
+    this.lastVideoRawTime = -1;
+    this.lastVideoSampleAt = 0;
     this.offset = points[0]?.seconds ?? 0;
     this.segments = this.written;
     if (points.length > 1) {
@@ -162,15 +201,32 @@ export class TabPlaybackEngine {
     this.totalSongSec = this.segments.at(-1)?.endSec ?? 0;
     this.seek(beat);
     player?.setPlaybackRate(this.tempoScale);
+    this.notify();
   }
 
   private readVideoTime() {
-    const seconds = this.player!.getCurrentTime() - this.offset;
+    const raw = this.player!.getCurrentTime();
+    const seconds = raw - this.offset;
     // The iframe can report the old position briefly after seekTo, especially
     // at a loop boundary. Hold the requested beat until the seek is acknowledged.
     if (this.pendingSeek && performance.now() < this.pendingSeek.until &&
         Math.abs(seconds - this.pendingSeek.seconds) > .35) return this.pendingSeek.seconds;
     this.pendingSeek = null;
+
+    if (this.isPlaying && this.player!.getPlayerState() === PlayerState.PLAYING) {
+      const now = performance.now();
+      if (raw !== this.lastVideoRawTime || this.lastVideoSampleAt === 0) {
+        this.lastVideoRawTime = raw;
+        this.lastVideoSampleAt = now;
+        return Math.max(0, Math.min(this.totalSongSec, seconds));
+      }
+      const dt = (now - this.lastVideoSampleAt) / 1000;
+      const extrapolated = dt > 0.002 ? Math.min(0.28, dt) * this.tempoScale : 0;
+      return Math.max(0, Math.min(this.totalSongSec, seconds + extrapolated));
+    }
+
+    this.lastVideoRawTime = raw;
+    this.lastVideoSampleAt = 0;
     return Math.max(0, Math.min(this.totalSongSec, seconds));
   }
 
@@ -182,12 +238,20 @@ export class TabPlaybackEngine {
   public videoStateChanged(player: PerformancePlayer, state: YT.PlayerState) {
     if (player !== this.player) return;
     if (state === PlayerState.PLAYING) {
+      this.deferredCueSec = null;
+      if (this.deferredCueTimer !== null) {
+        clearTimeout(this.deferredCueTimer);
+        this.deferredCueTimer = null;
+      }
+      this.lastVideoSampleAt = 0;
       this.isPlaying = true;
       this.watchVideo();
+      this.notify();
     } else if (state === PlayerState.PAUSED) {
       this.pausedSongSec = this.readVideoTime();
       this.isPlaying = false;
       this.clearTimer();
+      this.notify();
     } else if (state === PlayerState.ENDED) {
       this.finishVideo();
     }
@@ -199,7 +263,7 @@ export class TabPlaybackEngine {
       if (!this.player) return;
       const sec = this.readVideoTime();
       if (this.isPlaying && sec >= this.totalSongSec) this.finishVideo();
-    }, 25);
+    }, 80);
   }
 
   private finishVideo() {
@@ -267,8 +331,13 @@ export class TabPlaybackEngine {
 
   private getCurrentSongSec(): number {
     if (!this.song || this.totalSongSec <= 0) return 0;
-    if (this.player && (this.isPlaying || this.player.getPlayerState() === PlayerState.PAUSED)) {
-      return this.readVideoTime();
+    if (this.player) {
+      if (!this.isPlaying && this.deferredCueSec !== null) {
+        return this.pausedSongSec;
+      }
+      if (this.isPlaying || this.player.getPlayerState() === PlayerState.PAUSED) {
+        return this.readVideoTime();
+      }
     }
     if (!this.isPlaying) return this.pausedSongSec;
 
@@ -323,6 +392,7 @@ export class TabPlaybackEngine {
       this.anchorAudioTime = this.synth.currentTime;
     }
     this.tempoScale = clamped;
+    this.notify();
   }
 
   public getTempoScale(): number {
@@ -358,29 +428,109 @@ export class TabPlaybackEngine {
 
   public getBaseBpmAtBeat(beat: number): number {
     if (!this.song || this.song.measures.length === 0) return 120;
-    if (this.segments !== this.written) {
-      return this.segments.find(s => s.endBeat > beat)?.bpm ?? this.segments.at(-1)!.bpm;
+    if (this.segments !== this.written && this.segments.length > 0) {
+      let lo = 0;
+      let hi = this.segments.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (this.segments[mid].endBeat <= beat) lo = mid + 1;
+        else hi = mid;
+      }
+      return this.segments[lo]?.bpm ?? this.segments[this.segments.length - 1].bpm;
     }
     const mIdx = this.getMeasureAtBeat(beat);
     return this.song.measures[mIdx]?.bpm || this.song.initialBpm || 120;
   }
 
-  public seek(beat: number) {
+  public seek(beat: number, options?: { preview?: boolean; interactive?: boolean }) {
     if (!this.song) return;
     const clampedBeat = Math.max(0, Math.min(this.song.totalBeats, beat));
     const sec = this.beatToSongSec(clampedBeat);
     this.pausedSongSec = sec;
     this.anchorSongSec = sec;
+    this.lastVideoSampleAt = 0;
     if (this.player) {
-      this.pendingSeek = { seconds: sec, until: performance.now() + 1200 };
+      const targetVideoSec = sec + this.offset;
+      this.pendingSeek = { seconds: sec, until: performance.now() + 1400 };
       const state = this.player.getPlayerState();
+      const needsCue = Boolean(
+        this.player.cueVideoById &&
+          this.player.getVideoData &&
+          !this.isPlaying &&
+          (state === PlayerState.UNSTARTED || state === PlayerState.CUED || state === PlayerState.ENDED)
+      );
+
+      if (options?.preview) {
+        // Dragging playhead: update visuals immediately at 120fps, throttle keyframe seeks,
+        // and never trigger full YouTube cueVideoById reloads mid-drag.
+        if (needsCue) {
+          this.deferredCueSec = targetVideoSec;
+        } else {
+          const now = performance.now();
+          if (now - this.lastVideoSeekAt >= 160) {
+            this.lastVideoSeekAt = now;
+            this.player.seekTo(targetVideoSec, false);
+          }
+        }
+        this.notify();
+        return;
+      }
+
+      if (options?.interactive) {
+        if (needsCue) {
+          // Debounce cueVideoById so clicking around while paused is 0ms instant
+          // instead of forcing YouTube to re-cue over the network on every click.
+          this.deferredCueSec = targetVideoSec;
+          if (this.deferredCueTimer !== null) clearTimeout(this.deferredCueTimer);
+          const expectedPlayer = this.player;
+          this.deferredCueTimer = Number(setTimeout(() => {
+            this.deferredCueTimer = null;
+            if (this.player !== expectedPlayer || this.isPlaying || this.deferredCueSec === null) return;
+            const cueSec = this.deferredCueSec;
+            this.deferredCueSec = null;
+            const curState = expectedPlayer.getPlayerState();
+            if (expectedPlayer.cueVideoById && expectedPlayer.getVideoData &&
+                (curState === PlayerState.UNSTARTED || curState === PlayerState.CUED || curState === PlayerState.ENDED)) {
+              const vid = expectedPlayer.getVideoData()?.video_id;
+              if (vid) expectedPlayer.cueVideoById(vid, cueSec);
+            }
+          }, 350));
+          this.notify();
+          return;
+        }
+
+        // Playing or paused: coalesce rapid clicks so YouTube's postMessage queue never backs up.
+        const now = performance.now();
+        if (this.trailingSeekTimer !== null) {
+          clearTimeout(this.trailingSeekTimer);
+          this.trailingSeekTimer = null;
+        }
+        if (now - this.lastVideoSeekAt >= 65) {
+          this.lastVideoSeekAt = now;
+          this.player.seekTo(targetVideoSec, true);
+        } else {
+          const expectedPlayer = this.player;
+          this.trailingSeekTimer = Number(setTimeout(() => {
+            this.trailingSeekTimer = null;
+            if (this.player !== expectedPlayer) return;
+            this.lastVideoSeekAt = performance.now();
+            expectedPlayer.seekTo(this.pausedSongSec + this.offset, true);
+          }, 65 - (now - this.lastVideoSeekAt)));
+        }
+        this.notify();
+        return;
+      }
+
+      // Non-interactive programmatic seek (initial sync, loop wrap, unit tests): synchronous.
+      this.clearSeekTimers();
       // seekTo on a fresh iframe can implicitly start playback. Queue the
       // position instead until the listener actually presses Play.
-      if (this.player.cueVideoById && this.player.getVideoData && !this.isPlaying && (state === PlayerState.UNSTARTED || state === PlayerState.CUED || state === PlayerState.ENDED)) {
-        this.player.cueVideoById(this.player.getVideoData().video_id, sec + this.offset);
+      if (needsCue && this.player.cueVideoById && this.player.getVideoData) {
+        this.player.cueVideoById(this.player.getVideoData().video_id, targetVideoSec);
       } else {
-        this.player.seekTo(sec + this.offset, true);
+        this.player.seekTo(targetVideoSec, true);
       }
+      this.notify();
       return;
     }
     if (this.isPlaying) {
@@ -389,16 +539,25 @@ export class TabPlaybackEngine {
     }
     this.syncNoteCursor(clampedBeat);
     this.nextMetronomeBeat = Math.ceil(clampedBeat);
+    this.notify();
   }
 
   public async play() {
     if (!this.song || this.getIsPlaying()) return;
     if (this.player) {
       if (this.pausedSongSec >= this.totalSongSec - .01) this.seek(0);
+      const pendingCue = this.deferredCueSec;
+      this.clearSeekTimers();
+      if (pendingCue !== null) {
+        this.pendingSeek = { seconds: this.pausedSongSec, until: performance.now() + 1400 };
+        this.player.seekTo(pendingCue, true);
+      }
+      this.lastVideoSampleAt = 0;
       this.isPlaying = true;
       this.player.playVideo();
       this.player.setPlaybackRate(this.tempoScale);
       this.watchVideo();
+      this.notify();
       return;
     }
     const request = this.pendingStart = Symbol();
@@ -426,6 +585,7 @@ export class TabPlaybackEngine {
 
     this.scheduleAhead();
     this.schedulerTimer = window.setInterval(() => this.scheduleAhead(), 25);
+    this.notify();
   }
 
   public pause() {
@@ -437,6 +597,7 @@ export class TabPlaybackEngine {
       else this.synth.stopAll();
     }
     this.clearTimer();
+    this.notify();
   }
 
   private clearTimer() {
@@ -460,7 +621,9 @@ export class TabPlaybackEngine {
   }
 
   public destroy() {
+    this.clearSeekTimers();
     this.pause();
+    this.listeners.clear();
     this.synth.destroy();
   }
 

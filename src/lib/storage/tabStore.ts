@@ -4,7 +4,14 @@ import fs from "fs/promises";
 import path from "path";
 import { del, list, put } from "@vercel/blob";
 import { parseTabBytes } from "@/lib/tab/parser";
+import type { TabSong } from "@/lib/tab/types";
 import { StorageMode, StoredTabMeta } from "./types";
+
+export interface StoredTabBundle {
+  tab: StoredTabMeta;
+  song: TabSong;
+  videos: PerformanceVideo[];
+}
 
 interface StoredTabRecord extends StoredTabMeta {
   videos?: PerformanceVideo[];
@@ -20,6 +27,39 @@ const BLOB_INDEX_PREFIX = "torotab/index";
 const BLOB_FILES_PREFIX = "torotab/files";
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+const BLOB_INDEX_TTL_MS = 30_000;
+const MAX_CACHED_TABS = 32;
+
+// In-memory server caches (safe across requests on warm instances; invalidated on writes).
+let blobIndexCache: { records: StoredTabRecord[]; expiresAt: number } | null = null;
+let blobIndexInflight: Promise<StoredTabRecord[]> | null = null;
+
+const bytesCache = new Map<string, Buffer>();
+const parsedSongCache = new Map<string, TabSong>();
+const inflightBytes = new Map<string, Promise<Buffer | null>>();
+
+function lruSet<V>(map: Map<string, V>, key: string, value: V, limit: number) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  if (map.size > limit) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
+
+function lruGet<V>(map: Map<string, V>, key: string): V | undefined {
+  const value = map.get(key);
+  if (value !== undefined) {
+    map.delete(key);
+    map.set(key, value);
+  }
+  return value;
+}
+
+export function invalidateIndexCache() {
+  blobIndexCache = null;
+  blobIndexInflight = null;
+}
 
 export function getStorageMode(): StorageMode {
   return process.env.BLOB_READ_WRITE_TOKEN ? "vercel-blob" : "local";
@@ -79,18 +119,38 @@ async function writeLocalIndex(records: StoredTabRecord[]): Promise<void> {
   );
 }
 
-async function readBlobIndex(): Promise<StoredTabRecord[]> {
-  const { blobs } = await list({ prefix: BLOB_INDEX_PREFIX, limit: 20 });
-  if (blobs.length === 0) return [];
-  const latest = [...blobs].sort(
-    (a, b) =>
-      new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
-  )[0];
-  const res = await fetch(latest.url, { cache: "no-store" });
-  if (!res.ok) throw new Error("Cannot read library index.");
-  const parsed = await res.json();
-  if (!Array.isArray(parsed)) throw new Error("Invalid library index.");
-  return parsed;
+async function readBlobIndex(bypassCache = false): Promise<StoredTabRecord[]> {
+  const now = Date.now();
+  if (!bypassCache && blobIndexCache && now < blobIndexCache.expiresAt) {
+    return blobIndexCache.records;
+  }
+  if (!bypassCache && blobIndexInflight) {
+    return blobIndexInflight;
+  }
+  const promise = (async () => {
+    const { blobs } = await list({ prefix: BLOB_INDEX_PREFIX, limit: 20 });
+    if (blobs.length === 0) return [];
+    const latest = [...blobs].sort(
+      (a, b) =>
+        new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
+    )[0];
+    // Index blobs have a unique timestamp + random suffix, so each URL is immutable.
+    const res = await fetch(latest.url);
+    if (!res.ok) throw new Error("Cannot read library index.");
+    const parsed = await res.json();
+    if (!Array.isArray(parsed)) throw new Error("Invalid library index.");
+    blobIndexCache = {
+      records: parsed,
+      expiresAt: Date.now() + BLOB_INDEX_TTL_MS,
+    };
+    return parsed as StoredTabRecord[];
+  })().finally(() => {
+    if (blobIndexInflight === promise) {
+      blobIndexInflight = null;
+    }
+  });
+  if (!bypassCache) blobIndexInflight = promise;
+  return promise;
 }
 
 async function writeBlobIndex(records: StoredTabRecord[]): Promise<void> {
@@ -107,14 +167,19 @@ async function writeBlobIndex(records: StoredTabRecord[]): Promise<void> {
       contentType: "application/json",
     }
   );
+  blobIndexCache = {
+    records,
+    expiresAt: Date.now() + BLOB_INDEX_TTL_MS,
+  };
+  blobIndexInflight = null;
   if (existing.length > 0) {
     await del(existing.map((b) => b.url)).catch(() => {});
   }
 }
 
-async function readIndex(): Promise<StoredTabRecord[]> {
+async function readIndex(bypassCache = false): Promise<StoredTabRecord[]> {
   return getStorageMode() === "vercel-blob"
-    ? readBlobIndex()
+    ? readBlobIndex(bypassCache)
     : readLocalIndex();
 }
 
@@ -140,6 +205,50 @@ export async function listTabs(query?: string): Promise<StoredTabMeta[]> {
   return filtered.map(toPublicMeta);
 }
 
+async function loadRecordBytes(record: StoredTabRecord): Promise<Buffer | null> {
+  const cacheKey = `${record.id}:${record.sha256}`;
+  if (getStorageMode() === "vercel-blob") {
+    const cached = lruGet(bytesCache, cacheKey);
+    if (cached) return cached;
+    if (!record.blobUrl) return null;
+
+    const existingReq = inflightBytes.get(cacheKey);
+    if (existingReq) return existingReq;
+
+    const req = (async () => {
+      const res = await fetch(record.blobUrl!, { cache: "force-cache" });
+      if (!res.ok) return null;
+      const bytes = Buffer.from(await res.arrayBuffer());
+      lruSet(bytesCache, cacheKey, bytes, MAX_CACHED_TABS);
+      return bytes;
+    })().finally(() => {
+      inflightBytes.delete(cacheKey);
+    });
+    inflightBytes.set(cacheKey, req);
+    return req;
+  }
+
+  if (!record.storedFile) return null;
+  const filePath = path.join(LOCAL_FILES_DIR, path.basename(record.storedFile));
+  try {
+    return await fs.readFile(filePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+      return null;
+    }
+    throw err;
+  }
+}
+
+async function parseRecordSong(record: StoredTabRecord, bytes: Buffer): Promise<TabSong> {
+  const cacheKey = `${record.id}:${record.sha256}`;
+  const cached = lruGet(parsedSongCache, cacheKey);
+  if (cached) return cached;
+  const song = await parseTabBytes(new Uint8Array(bytes), record.fileName);
+  lruSet(parsedSongCache, cacheKey, song, MAX_CACHED_TABS);
+  return song;
+}
+
 export async function getTabWithBytes(
   id: string
 ): Promise<{ meta: StoredTabMeta; bytes: Buffer } | null> {
@@ -147,25 +256,62 @@ export async function getTabWithBytes(
   const record = records.find((r) => r.id === id);
   if (!record) return null;
 
-  if (getStorageMode() === "vercel-blob") {
-    if (!record.blobUrl) return null;
-    const res = await fetch(record.blobUrl, { cache: "no-store" });
-    if (!res.ok) return null;
-    const bytes = Buffer.from(await res.arrayBuffer());
-    return { meta: toPublicMeta(record), bytes };
+  const bytes = await loadRecordBytes(record);
+  if (!bytes) return null;
+  return { meta: toPublicMeta(record), bytes };
+}
+
+export async function getTabBundle(id: string): Promise<StoredTabBundle | null> {
+  const records = await readIndex();
+  const record = records.find((r) => r.id === id);
+  if (!record) return null;
+
+  const cacheKey = `${record.id}:${record.sha256}`;
+  let song = lruGet(parsedSongCache, cacheKey);
+  if (!song) {
+    const bytes = await loadRecordBytes(record);
+    if (!bytes) return null;
+    song = await parseRecordSong(record, bytes);
   }
 
-  if (!record.storedFile) return null;
-  const filePath = path.join(LOCAL_FILES_DIR, path.basename(record.storedFile));
-  try {
-    const bytes = await fs.readFile(filePath);
-    return { meta: toPublicMeta(record), bytes };
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
-      return null;
-    }
-    throw err;
+  return {
+    tab: toPublicMeta(record),
+    song,
+    videos: record.videos ?? [],
+  };
+}
+
+export async function getInitialLibraryState(): Promise<{
+  tabs: StoredTabMeta[];
+  defaultBundle: StoredTabBundle | null;
+}> {
+  const records = await readIndex();
+  const tabs = records.map(toPublicMeta);
+  const initial =
+    records.find((t) => t.id === "halo-fingerstyle-guitar-cover-a6d804ec") ??
+    records.find((t) => t.fileName.toLowerCase() === "halo.gp5") ??
+    records.find((t) => t.fileName.toLowerCase() === "canon.gp") ??
+    records[0];
+
+  if (!initial) {
+    return { tabs, defaultBundle: null };
   }
+
+  const cacheKey = `${initial.id}:${initial.sha256}`;
+  let song = lruGet(parsedSongCache, cacheKey);
+  if (!song) {
+    const bytes = await loadRecordBytes(initial);
+    if (bytes) {
+      song = await parseRecordSong(initial, bytes);
+    }
+  }
+
+  return {
+    tabs,
+    defaultBundle: song
+      ? { tab: toPublicMeta(initial), song, videos: initial.videos ?? [] }
+      : null,
+  };
 }
 
 export async function saveTab(
@@ -183,7 +329,7 @@ export async function saveTab(
   const fileName = sanitizeFileName(rawFileName);
   const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
 
-  const records = await readIndex();
+  const records = await readIndex(true);
   const existing = records.find((r) => r.sha256 === sha256);
   if (existing && overrides?.video === undefined) {
     return { meta: toPublicMeta(existing), alreadyExists: true };
@@ -267,7 +413,7 @@ export async function saveTab(
 }
 
 export async function deleteTab(id: string): Promise<boolean> {
-  const records = await readIndex();
+  const records = await readIndex(true);
   const target = records.find((r) => r.id === id);
   if (!target) return false;
 
@@ -297,7 +443,7 @@ export async function saveVideo(id: string, video: PerformanceVideo) {
   const song = await parseTabBytes(new Uint8Array(tab.bytes), tab.meta.fileName);
   if (!validVideo(video, song.totalBeats)) return { error: "Point beyond the last bar." };
 
-  const records = await readIndex();
+  const records = await readIndex(true);
   const record = records.find(r => r.id === id);
   if (!record) return null;
   const videos = record.videos ??= [];

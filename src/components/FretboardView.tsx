@@ -24,25 +24,56 @@ const BOTTOM_PADDING = 14;
 const SINGLE_INLAYS = new Set([3, 5, 7, 9, 15, 17, 19, 21]);
 const DOUBLE_INLAYS = new Set([12]);
 
-export const FretboardView: React.FC<FretboardViewProps> = ({
+// Shared cached woodgrain image across mounts
+let sharedWoodImg: HTMLImageElement | null = null;
+let sharedWoodReady = false;
+const woodReadyCallbacks = new Set<() => void>();
+
+function ensureWoodImage(onLoad: () => void) {
+  if (sharedWoodReady && sharedWoodImg) {
+    onLoad();
+    return () => {};
+  }
+  woodReadyCallbacks.add(onLoad);
+  if (!sharedWoodImg && typeof window !== "undefined") {
+    const img = new Image();
+    img.src = "/textures/fretboard-grain.png";
+    img.onload = () => {
+      sharedWoodImg = img;
+      sharedWoodReady = true;
+      for (const cb of woodReadyCallbacks) cb();
+      woodReadyCallbacks.clear();
+    };
+    sharedWoodImg = img;
+  }
+  return () => {
+    woodReadyCallbacks.delete(onLoad);
+  };
+}
+
+interface BoardMarker {
+  stringIndex: number;
+  fret: number;
+  state: "attack" | "hold" | "next";
+  isDead: boolean;
+  attackAge: number;
+}
+
+export const FretboardView: React.FC<FretboardViewProps> = React.memo(function FretboardView({
   song,
   track,
   engine,
   theme,
   leftHanded = false,
   onToggleLeftHanded,
-}) => {
+}) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const woodImgRef = useRef<HTMLImageElement | null>(null);
+  const [woodLoaded, setWoodLoaded] = useState(sharedWoodReady);
   const [size, setSize] = useState({ width: 1000, height: 175 });
 
   useEffect(() => {
-    const img = new Image();
-    img.src = "/textures/fretboard-grain.png";
-    img.onload = () => {
-      woodImgRef.current = img;
-    };
+    return ensureWoodImage(() => setWoodLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -50,12 +81,12 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
     if (!el) return;
 
     const update = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setSize({
-          width: Math.floor(rect.width),
-          height: Math.floor(rect.height),
-        });
+      const w = Math.floor(el.clientWidth);
+      const h = Math.floor(el.clientHeight);
+      if (w > 0 && h > 0) {
+        setSize((prev) =>
+          prev.width === w && prev.height === h ? prev : { width: w, height: h }
+        );
       }
     };
 
@@ -67,15 +98,18 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
 
   useEffect(() => {
     let rafId = 0;
+    let disposed = false;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
 
     const c = theme.canvas;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.floor(size.width * dpr);
-    canvas.height = Math.floor(size.height * dpr);
+    const targetW = Math.floor(size.width * dpr);
+    const targetH = Math.floor(size.height * dpr);
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
 
     const numStrings = Math.max(4, track.tuningMidi.length);
     const boardHeight = Math.max(80, size.height - FRET_BAR_HEIGHT);
@@ -118,101 +152,148 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
       return (fretXs[clamped - 1] + fretXs[clamped]) / 2;
     };
 
+    const style = getComputedStyle(document.documentElement);
     const monoFont =
-      getComputedStyle(document.documentElement)
-        .getPropertyValue("--font-mono")
-        .trim() || "ui-monospace, SFMono-Regular, Menlo, monospace";
+      style.getPropertyValue("--font-mono").trim() ||
+      "ui-monospace, SFMono-Regular, Menlo, monospace";
     const sansFont =
-      getComputedStyle(document.documentElement)
-        .getPropertyValue("--font-sans")
-        .trim() || "ui-sans-serif, system-ui, sans-serif";
+      style.getPropertyValue("--font-sans").trim() ||
+      "ui-sans-serif, system-ui, sans-serif";
 
-    let woodPattern: CanvasPattern | null = null;
+    // Pre-render the ENTIRE static fretboard (woodgrain soft-light + gradient + inlays + frets + strings + gutter + ruler) ONCE!
+    const staticCanvas = document.createElement("canvas");
+    staticCanvas.width = Math.max(1, targetW);
+    staticCanvas.height = Math.max(1, targetH);
+    const sctx = staticCanvas.getContext("2d");
+    if (sctx) {
+      sctx.scale(dpr, dpr);
 
-    const render = () => {
-      const playheadBeat = engine.getCurrentBeat();
+      // 1. Background + woodgrain + vertical curvature
+      sctx.fillStyle = c.neckBg;
+      sctx.fillRect(0, 0, size.width, boardHeight);
 
-      ctx.save();
-      ctx.scale(dpr, dpr);
+      sctx.fillStyle = c.neckBoardBg;
+      sctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
 
-      // 1. Fretboard background + tactile woodgrain & subtle radiused edge shading
-      ctx.fillStyle = c.neckBg;
-      ctx.fillRect(0, 0, size.width, boardHeight);
-
-      ctx.fillStyle = c.neckBoardBg;
-      ctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
-
-      const woodImg = woodImgRef.current;
-      if (!woodPattern && woodImg && woodImg.complete && woodImg.naturalWidth > 0) {
-        woodPattern = ctx.createPattern(woodImg, "repeat");
-      }
-      if (woodPattern) {
-        ctx.save();
-        ctx.globalCompositeOperation = "soft-light";
-        ctx.globalAlpha = 0.15;
-        ctx.fillStyle = woodPattern;
-        ctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
-        ctx.restore();
+      if (sharedWoodReady && sharedWoodImg && sharedWoodImg.naturalWidth > 0) {
+        const woodPattern = sctx.createPattern(sharedWoodImg, "repeat");
+        if (woodPattern) {
+          sctx.save();
+          sctx.globalCompositeOperation = "soft-light";
+          sctx.globalAlpha = 0.15;
+          sctx.fillStyle = woodPattern;
+          sctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
+          sctx.restore();
+        }
       }
 
-      // Subtle vertical curvature sheen (darkened edges, gentle center lift)
-      const boardGrad = ctx.createLinearGradient(0, 4, 0, boardHeight - 4);
+      const boardGrad = sctx.createLinearGradient(0, 4, 0, boardHeight - 4);
       boardGrad.addColorStop(0, "rgba(0, 0, 0, 0.22)");
       boardGrad.addColorStop(0.22, "rgba(255, 255, 255, 0.025)");
       boardGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.04)");
       boardGrad.addColorStop(0.78, "rgba(255, 255, 255, 0.015)");
       boardGrad.addColorStop(1, "rgba(0, 0, 0, 0.26)");
-      ctx.fillStyle = boardGrad;
-      ctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
+      sctx.fillStyle = boardGrad;
+      sctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
 
       // 2. Fret inlays
       const midY = (stringTop + stringBottom) / 2;
-      ctx.fillStyle = c.inlay;
+      sctx.fillStyle = c.inlay;
       for (let f = 1; f <= NUM_FRETS; f++) {
         const cx = getFretCenterX(f);
         if (SINGLE_INLAYS.has(f + track.capo)) {
-          ctx.beginPath();
-          ctx.arc(cx, midY, 4, 0, Math.PI * 2);
-          ctx.fill();
+          sctx.beginPath();
+          sctx.arc(cx, midY, 4, 0, Math.PI * 2);
+          sctx.fill();
         } else if (DOUBLE_INLAYS.has(f + track.capo)) {
           const offset = stringSpacing * 1.05;
-          ctx.beginPath();
-          ctx.arc(cx, midY - offset, 4, 0, Math.PI * 2);
-          ctx.arc(cx, midY + offset, 4, 0, Math.PI * 2);
-          ctx.fill();
+          sctx.beginPath();
+          sctx.arc(cx, midY - offset, 4, 0, Math.PI * 2);
+          sctx.arc(cx, midY + offset, 4, 0, Math.PI * 2);
+          sctx.fill();
         }
       }
 
       // 3. Fret wires + nut
-      for (let f = 0; f <= NUM_FRETS; f++) {
+      sctx.strokeStyle = c.fretWire;
+      sctx.lineWidth = 1;
+      sctx.beginPath();
+      for (let f = 1; f <= NUM_FRETS; f++) {
         const fx = Math.round(fretXs[f]) + 0.5;
-        ctx.strokeStyle = f === 0 ? c.nutWire : c.fretWire;
-        ctx.lineWidth = f === 0 ? 3 : 1;
-        ctx.beginPath();
-        ctx.moveTo(fx, 4);
-        ctx.lineTo(fx, boardHeight - 4);
-        ctx.stroke();
+        sctx.moveTo(fx, 4);
+        sctx.lineTo(fx, boardHeight - 4);
       }
+      sctx.stroke();
+
+      const nutLineX = Math.round(fretXs[0]) + 0.5;
+      sctx.strokeStyle = c.nutWire;
+      sctx.lineWidth = 3;
+      sctx.beginPath();
+      sctx.moveTo(nutLineX, 4);
+      sctx.lineTo(nutLineX, boardHeight - 4);
+      sctx.stroke();
 
       // 4. Strings
       for (let s = 0; s < numStrings; s++) {
         const sy = Math.round(stringTop + s * stringSpacing) + 0.5;
         const thickness = 0.85 + (s / Math.max(1, numStrings - 1)) * 1.1;
-        ctx.strokeStyle = c.neckString;
-        ctx.lineWidth = thickness;
-        ctx.beginPath();
-        ctx.moveTo(stringGutterEdge, sy);
-        ctx.lineTo(bridgeX, sy);
-        ctx.stroke();
+        sctx.strokeStyle = c.neckString;
+        sctx.lineWidth = thickness;
+        sctx.beginPath();
+        sctx.moveTo(stringGutterEdge, sy);
+        sctx.lineTo(bridgeX, sy);
+        sctx.stroke();
       }
 
-      // Fret zero is the capo. Inlays above use physical fret numbers.
       if (track.capo > 0) {
-        ctx.fillStyle = c.accent;
-        ctx.fillRect(nutX - 3, 4, 6, boardHeight - 8);
+        sctx.fillStyle = c.accent;
+        sctx.fillRect(nutX - 3, 4, 6, boardHeight - 8);
       }
 
-      // 5. Find active, holding, and upcoming notes
+      // 5. Static gutter chrome & bottom ruler chrome
+      sctx.fillStyle = c.gutterBg;
+      sctx.fillRect(gutterLeft, 0, GUTTER_WIDTH, size.height);
+      sctx.fillStyle = c.rulerBg;
+      sctx.fillRect(0, boardHeight, size.width, FRET_BAR_HEIGHT);
+
+      sctx.strokeStyle = c.gutterBorder;
+      sctx.lineWidth = 1;
+      sctx.beginPath();
+      sctx.moveTo(gutterBorderX, 0);
+      sctx.lineTo(gutterBorderX, size.height);
+      sctx.moveTo(0, boardHeight + 0.5);
+      sctx.lineTo(size.width, boardHeight + 0.5);
+      sctx.moveTo(0, size.height - 0.5);
+      sctx.lineTo(size.width, size.height - 0.5);
+      sctx.stroke();
+    }
+
+    const activeByString = new Map<number, BoardMarker>();
+    const activeFrets = new Set<number>();
+    const nextNotes: BoardMarker[] = [];
+    const rulerY = boardHeight + FRET_BAR_HEIGHT / 2 + 0.5;
+    let lastRenderedBeat = -1;
+
+    const renderFrame = (force = false) => {
+      rafId = 0;
+      if (disposed) return;
+
+      const playing = engine.getIsPlaying();
+      const playheadBeat = engine.getCurrentBeat();
+
+      if (!force && Math.abs(playheadBeat - lastRenderedBeat) < 1e-5) {
+        if (playing) rafId = requestAnimationFrame(() => renderFrame(false));
+        return;
+      }
+      lastRenderedBeat = playheadBeat;
+
+      ctx.save();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Blit entire static neck in ONE GPU copy!
+      ctx.drawImage(staticCanvas, 0, 0, size.width, size.height);
+
+      // Find active, holding, and upcoming notes
       const notes = track.notes;
       let lo = 0;
       let hi = notes.length;
@@ -223,16 +304,9 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         else hi = mid;
       }
 
-      interface BoardMarker {
-        stringIndex: number;
-        fret: number;
-        state: "attack" | "hold" | "next";
-        isDead: boolean;
-        attackAge: number;
-      }
-
-      const activeByString = new Map<number, BoardMarker>();
-      const nextNotes: BoardMarker[] = [];
+      activeByString.clear();
+      activeFrets.clear();
+      nextNotes.length = 0;
       let firstNextBeat: number | null = null;
 
       for (let i = lo; i < notes.length; i++) {
@@ -255,6 +329,7 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
             isDead: n.isDead,
             attackAge: Math.min(1, age / Math.max(0.05, attackWindow)),
           });
+          if (!n.isDead) activeFrets.add(n.fret);
         } else if (n.startBeat > playheadBeat + 0.025 && !n.isTiedContinuation) {
           if (firstNextBeat === null) {
             firstNextBeat = n.startBeat;
@@ -271,8 +346,12 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         }
       }
 
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
       // Draw Next-note hollow preview circles
-      for (const m of nextNotes) {
+      for (let i = 0; i < nextNotes.length; i++) {
+        const m = nextNotes[i];
         if (m.isDead) continue;
         const existing = activeByString.get(m.stringIndex);
         if (existing && existing.fret === m.fret) continue;
@@ -280,7 +359,6 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         const cx = getFretCenterX(m.fret);
         const cy = stringTop + m.stringIndex * stringSpacing;
 
-        ctx.save();
         ctx.strokeStyle = c.previewRing;
         ctx.fillStyle = c.neckBoardBg;
         ctx.lineWidth = 1.5;
@@ -290,26 +368,19 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         ctx.stroke();
 
         ctx.font = `600 10px ${monoFont}`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
         ctx.fillStyle = c.previewText;
         ctx.fillText(String(m.fret), cx, cy + 0.5);
-        ctx.restore();
       }
 
-      // Draw Active (Attack = Accent, Hold = Hold color) circles
+      // Draw Active (Attack = Accent, Hold = Hold color) circles — crisp layered glow, no shadowBlur!
       for (const m of activeByString.values()) {
         const cx = getFretCenterX(m.fret);
         const cy = stringTop + m.stringIndex * stringSpacing;
 
         if (m.isDead) {
-          ctx.save();
           ctx.font = `700 13px ${monoFont}`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
           ctx.fillStyle = c.accent;
           ctx.fillText("×", nutX - fretDir, cy);
-          ctx.restore();
           continue;
         }
 
@@ -317,8 +388,7 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         const fill = isAttack ? c.accent : c.hold;
         const glow = isAttack ? c.accentGlow : c.holdGlow;
 
-        ctx.save();
-        ctx.strokeStyle = isAttack ? c.accentGlow : c.holdGlow;
+        ctx.strokeStyle = glow;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(cx, cy);
@@ -327,42 +397,33 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
 
         if (isAttack) {
           const haloRadius = 10 + m.attackAge * 7;
+          ctx.save();
           ctx.globalAlpha = (1 - m.attackAge) * 0.5;
           ctx.strokeStyle = c.accent;
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.arc(cx, cy, haloRadius, 0, Math.PI * 2);
           ctx.stroke();
-          ctx.globalAlpha = 1;
+          ctx.restore();
         }
 
-        ctx.shadowColor = glow;
-        ctx.shadowBlur = isAttack ? 12 : 7;
+        // Fast concentric glow halo instead of expensive Gaussian shadowBlur
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, isAttack ? 14.5 : 12.5, 0, Math.PI * 2);
+        ctx.fill();
+
         ctx.fillStyle = fill;
         ctx.beginPath();
         ctx.arc(cx, cy, isAttack ? 10 : 9, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
 
         ctx.font = `700 11px ${monoFont}`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
         ctx.fillStyle = c.bg;
         ctx.fillText(String(m.fret), cx, cy + 0.5);
       }
 
-      // 6. Tuning gutter (left in right-handed mode, right in left-handed mode)
-      ctx.fillStyle = c.gutterBg;
-      ctx.fillRect(gutterLeft, 0, GUTTER_WIDTH, size.height);
-      ctx.strokeStyle = c.gutterBorder;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(gutterBorderX, 0);
-      ctx.lineTo(gutterBorderX, size.height);
-      ctx.stroke();
-
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
+      // Tuning gutter labels (highlight active strings)
       for (let s = 0; s < numStrings; s++) {
         const sy = stringTop + s * stringSpacing;
         const rawLabel = track.tuningNames[s] ?? "E";
@@ -384,31 +445,8 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
         }
       }
 
-      // 7. Bottom fret-number ruler strip
-      ctx.fillStyle = c.rulerBg;
-      ctx.fillRect(0, boardHeight, size.width, FRET_BAR_HEIGHT);
-
-      ctx.strokeStyle = c.gutterBorder;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, boardHeight + 0.5);
-      ctx.lineTo(size.width, boardHeight + 0.5);
-      ctx.moveTo(0, size.height - 0.5);
-      ctx.lineTo(size.width, size.height - 0.5);
-      ctx.moveTo(gutterBorderX, boardHeight);
-      ctx.lineTo(gutterBorderX, size.height);
-      ctx.stroke();
-
+      // Bottom fret-number ruler labels
       ctx.font = `500 11px ${monoFont}`;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      const rulerY = boardHeight + FRET_BAR_HEIGHT / 2 + 0.5;
-
-      const activeFrets = new Set<number>();
-      for (const m of activeByString.values()) {
-        if (!m.isDead) activeFrets.add(m.fret);
-      }
-
       for (let f = 0; f <= NUM_FRETS; f++) {
         const cx = getFretCenterX(f);
         ctx.fillStyle = activeFrets.has(f) ? c.accent : c.rulerText;
@@ -416,17 +454,35 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
       }
 
       ctx.restore();
-      rafId = requestAnimationFrame(render);
+
+      if (playing) {
+        rafId = requestAnimationFrame(() => renderFrame(false));
+      }
     };
 
-    rafId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(rafId);
-  }, [song, track, engine, size, theme, leftHanded]);
+    const scheduleRender = (force = false) => {
+      if (disposed) return;
+      if (force) lastRenderedBeat = -1;
+      if (rafId === 0) {
+        rafId = requestAnimationFrame(() => renderFrame(force));
+      }
+    };
+
+    const unsub = engine.subscribe(() => scheduleRender(false));
+    scheduleRender(true);
+
+    return () => {
+      disposed = true;
+      if (rafId !== 0) cancelAnimationFrame(rafId);
+      unsub();
+    };
+  }, [song, track, engine, size, theme, leftHanded, woodLoaded]);
 
   return (
     <div
       ref={containerRef}
       className="relative w-full h-full select-none overflow-hidden bg-ink-1"
+      style={{ contain: "strict" }}
     >
       <canvas ref={canvasRef} className="block w-full h-full" />
       <div
@@ -475,4 +531,4 @@ export const FretboardView: React.FC<FretboardViewProps> = ({
       )}
     </div>
   );
-};
+});

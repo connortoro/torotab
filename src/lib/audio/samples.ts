@@ -11,14 +11,35 @@ function bankFor(sound: Instrument, note: TabNote): Bank {
   return sound === "drive" ? "electric" : sound;
 }
 
+function decodeBase64(value: string): ArrayBuffer {
+  const binary = atob(value);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
 function prepare(buffer: AudioBuffer): Sample {
   // Find the pick after encoder padding, leaving the start of the transient intact.
   const data = buffer.getChannelData(0);
-  const start = Math.max(0, data.findIndex(x => Math.abs(x) > .003) - 32);
+  let idx = -1;
+  for (let i = 0; i < data.length; i++) {
+    const v = data[i];
+    if (v > 0.003 || v < -0.003) {
+      idx = i;
+      break;
+    }
+  }
+  const start = Math.max(0, idx - 32);
   const end = Math.min(data.length, start + Math.floor(buffer.sampleRate * .14));
   let energy = 0;
-  for (let i = start; i < end; i++) energy += data[i] ** 2;
-  const rms = Math.sqrt(energy / (end - start));
+  for (let i = start; i < end; i++) {
+    const v = data[i];
+    energy += v * v;
+  }
+  const rms = Math.sqrt(energy / Math.max(1, end - start));
   return { buffer, offset: start / buffer.sampleRate, gain: Math.min(3, .095 / rms) };
 }
 
@@ -93,8 +114,7 @@ export class SampleLibrary {
     await Promise.all([...new Set(required.values())].map(async root => {
       if (zones.has(root)) return;
       const takes = await Promise.all(data[root].map(async value => {
-        const bytes = Uint8Array.from(atob(value), c => c.charCodeAt(0));
-        return prepare(await ctx.decodeAudioData(bytes.buffer));
+        return prepare(await ctx.decodeAudioData(decodeBase64(value)));
       }));
       zones.set(root, { root, takes, next: 0 });
     }));

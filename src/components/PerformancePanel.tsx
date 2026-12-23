@@ -1,9 +1,9 @@
-import { InstagramPlayer } from "./InstagramPlayer";
-import { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Instagram, Video, Youtube } from "lucide-react";
 import { PerformancePlayer, PlayerState, TabPlaybackEngine } from "@/lib/audio/playbackEngine";
 import { PerformanceVideo, performanceId, validVideo, youtubeStart } from "@/lib/videoSync";
-import { YouTubePlayer } from "./YouTubePlayer";
+import { InstagramPlayer } from "./InstagramPlayer";
+import { YouTubePlayer, preloadYouTubeApi } from "./YouTubePlayer";
 
 const button =
   "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 hover:bg-fg-0/10 disabled:opacity-40";
@@ -12,21 +12,37 @@ const field = "min-w-0 rounded-md border border-line bg-ink-1 px-2 py-1.5 text-f
 interface Props {
   id: string;
   hasVideo: boolean;
+  initialVideos?: PerformanceVideo[];
   preferredVideo?: string;
   engine: TabPlaybackEngine;
   onStatus: (status: "loading" | "ready" | "off") => void;
   onTempo: (rate: number) => void;
-  onSaved: () => void;
+  onSaved: (videos: PerformanceVideo[]) => void;
 }
 
-export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatus, onTempo, onSaved }: Props) {
+export const PerformancePanel = React.memo(function PerformancePanel({
+  id,
+  preferredVideo,
+  hasVideo,
+  initialVideos,
+  engine,
+  onStatus,
+  onTempo,
+  onSaved,
+}: Props) {
   const endpoint = `/api/tabs/${encodeURIComponent(id)}/videos`;
-  const [videos, setVideos] = useState<PerformanceVideo[] | null>(hasVideo ? null : []);
-  const [index, setIndex] = useState(0);
+  const [videos, setVideos] = useState<PerformanceVideo[] | null>(() =>
+    initialVideos !== undefined ? initialVideos : hasVideo ? null : []
+  );
+  const [index, setIndex] = useState(() => {
+    if (!initialVideos?.length || !preferredVideo) return 0;
+    return Math.max(0, initialVideos.findIndex((item) => item.videoId === preferredVideo));
+  });
   const [collapsed, setCollapsed] = useState(false);
   const [height, setHeight] = useState<number | null>(null);
   const [maxHeight, setMaxHeight] = useState(200);
   const [defaultHeight, setDefaultHeight] = useState(200);
+  const [isResizing, setIsResizing] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
   const drag = useRef<{ y: number; height: number } | null>(null);
   const [adding, setAdding] = useState(false);
@@ -34,6 +50,10 @@ export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatu
   const [saving, setSaving] = useState(false);
   const player = useRef<PerformancePlayer | null>(null);
   const mounted = useRef(false);
+  const prevTabIdRef = useRef(id);
+  const prevVideosRef = useRef(initialVideos);
+  const prevVideoIdRef = useRef<string | undefined>(initialVideos?.[index]?.videoId);
+
   const video = videos?.[index];
 
   useEffect(() => {
@@ -43,6 +63,72 @@ export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatu
     };
   }, []);
 
+  // Sync state cleanly when switching tabs without tearing down the warm YouTube iframe!
+  useEffect(() => {
+    const tabChanged = prevTabIdRef.current !== id;
+    const videosChanged = prevVideosRef.current !== initialVideos;
+    if (!tabChanged && !videosChanged) return;
+    prevTabIdRef.current = id;
+    prevVideosRef.current = initialVideos;
+
+    setError("");
+    setAdding(false);
+    if (initialVideos !== undefined) {
+      const nextIdx = preferredVideo
+        ? Math.max(0, initialVideos.findIndex((item) => item.videoId === preferredVideo))
+        : 0;
+      setVideos(initialVideos);
+      setIndex(nextIdx);
+      if (initialVideos.length === 0) {
+        prevVideoIdRef.current = undefined;
+        if (player.current) {
+          engine.detachPlayer(player.current);
+          player.current = null;
+        }
+        onStatus("off");
+      } else {
+        const nextVid = initialVideos[nextIdx];
+        const sameVideo = nextVid && nextVid.videoId === prevVideoIdRef.current;
+        prevVideoIdRef.current = nextVid?.videoId;
+        if (nextVid && !nextVid.videoId.startsWith("instagram:")) {
+          void preloadYouTubeApi();
+        }
+        if (sameVideo && player.current) {
+          engine.setPerformance(nextVid.points, player.current);
+          onTempo(Math.round(engine.getTempoScale() * 4) / 4);
+          onStatus("ready");
+        } else {
+          onStatus("loading");
+        }
+      }
+    } else if (hasVideo) {
+      setVideos(null);
+      setIndex(0);
+    } else {
+      setVideos([]);
+      setIndex(0);
+      if (player.current) {
+        engine.detachPlayer(player.current);
+        player.current = null;
+      }
+      onStatus("off");
+    }
+  }, [id, initialVideos, hasVideo, preferredVideo, engine, onStatus, onTempo]);
+
+  // If mounted with initialVideos containing a video, signal loading & pre-warm YT API immediately
+  useEffect(() => {
+    if (initialVideos && initialVideos.length > 0) {
+      const first = initialVideos[index] ?? initialVideos[0];
+      if (first && !first.videoId.startsWith("instagram:")) {
+        void preloadYouTubeApi();
+      }
+      onStatus("loading");
+    }
+    // Only on initial mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Fallback fetch ONLY when initialVideos was not bundled
   useEffect(() => {
     if (!hasVideo || videos !== null) return;
     const controller = new AbortController();
@@ -52,7 +138,11 @@ export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatu
         if (!res.ok) throw new Error();
         const items: PerformanceVideo[] = await res.json();
         if (controller.signal.aborted) return;
-        setIndex(Math.max(0, items.findIndex(item => item.videoId === preferredVideo)));
+        const nextIdx = Math.max(
+          0,
+          items.findIndex((item) => item.videoId === preferredVideo)
+        );
+        setIndex(nextIdx);
         setVideos(items);
         if (!items.length) onStatus("off");
       })
@@ -64,27 +154,81 @@ export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatu
     return () => controller.abort();
   }, [endpoint, hasVideo, videos, onStatus, preferredVideo]);
 
+  // Re-attach performance sync points when switching back to a tab that shares the same video or after song reload
+  const activeVideoRef = useRef(video);
+  activeVideoRef.current = video;
+
   useEffect(() => {
     const el = frame.current;
     if (!el || collapsed) return;
     const measure = () => {
-      // Keep the video 16:9 and leave space for the sheet and transport.
-      const limit = video?.videoId.startsWith("instagram:") ? window.innerHeight * 0.56 : Math.min((el.clientWidth * 9) / 16, window.innerHeight * 0.56);
+      const limit = video?.videoId.startsWith("instagram:")
+        ? window.innerHeight * 0.56
+        : Math.min((el.clientWidth * 9) / 16, window.innerHeight * 0.56);
       setMaxHeight(Math.max(200, Math.floor(limit)));
       setDefaultHeight(Math.round(window.innerHeight * 0.42));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
-    window.addEventListener("resize", measure);
+    window.addEventListener("resize", measure, { passive: true });
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
   }, [video, collapsed]);
 
-  const clampHeight = (value: number) => Math.max(200, Math.min(maxHeight, Math.round(value)));
+  const clampHeight = useCallback(
+    (value: number) => Math.max(200, Math.min(maxHeight, Math.round(value))),
+    [maxHeight]
+  );
   const videoHeight = clampHeight(height ?? defaultHeight);
+
+  const handlePlayerReady = useCallback(
+    (p: PerformancePlayer | null) => {
+      if (player.current && player.current !== p) {
+        engine.detachPlayer(player.current);
+      }
+      player.current = p;
+      const currentVideo = activeVideoRef.current;
+      if (!p || !currentVideo) return;
+      engine.setPerformance(currentVideo.points, p);
+      onTempo(Math.round(engine.getTempoScale() * 4) / 4);
+      onStatus("ready");
+      setError("");
+    },
+    [engine, onTempo, onStatus]
+  );
+
+  const handlePlayerError = useCallback(
+    (message: string, unavailable?: boolean) => {
+      setError(message);
+      const currentVideo = activeVideoRef.current;
+      if (unavailable && currentVideo) {
+        engine.setPerformance(currentVideo.points);
+        onStatus("off");
+      } else {
+        engine.pause();
+        setCollapsed(false);
+      }
+    },
+    [engine, onStatus]
+  );
+
+  const handlePlayerRate = useCallback(
+    (rate: number) => {
+      if (rate !== engine.getTempoScale()) onTempo(rate);
+    },
+    [engine, onTempo]
+  );
+
+  const handlePlayerState = useCallback(
+    (p: PerformancePlayer, state: YT.PlayerState) => {
+      if (state === PlayerState.PLAYING) setError("");
+      engine.videoStateChanged(p, state);
+    },
+    [engine]
+  );
 
   async function attach(data: FormData) {
     const url = String(data.get("url"));
@@ -115,7 +259,7 @@ export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatu
       onStatus("loading");
       setVideos(items);
       setIndex(items.findIndex((v) => v.videoId === videoId));
-      onSaved();
+      onSaved(items);
     } catch {
       setError("Couldn’t save the video. Try again.");
     } finally {
@@ -124,7 +268,7 @@ export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatu
   }
 
   const instagram = video?.videoId.startsWith("instagram:");
-  const Player = instagram ? InstagramPlayer : YouTubePlayer;
+
   if (!video) {
     return (
       <div className="text-center text-xs text-fg-2">
@@ -162,7 +306,12 @@ export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatu
               </div>
               <label className="mt-2 flex items-center gap-2">
                 Sync map (optional)
-                <input type="file" name="sync" accept=".json" className="min-w-0 flex-1 file:mr-2 file:cursor-pointer file:underline" />
+                <input
+                  type="file"
+                  name="sync"
+                  accept=".json"
+                  className="min-w-0 flex-1 file:mr-2 file:cursor-pointer file:underline"
+                />
               </label>
               <p className="mt-2">Without a map, playback follows the written tempo.</p>
             </form>
@@ -180,47 +329,47 @@ export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatu
     <section
       data-performance
       className="paper-card sticky top-2 z-20 overflow-hidden rounded-xl border border-line bg-ink-1 text-xs text-fg-1 shadow-md"
+      style={{ contain: "layout style" }}
     >
       <div ref={frame} hidden={collapsed}>
-        <div className="mx-auto max-w-full" style={{ height: videoHeight, width: (videoHeight * 16) / 9 }}>
-          <Player
-            key={video.videoId}
-            videoId={video.videoId}
-            onReady={(p) => {
-              if (player.current) engine.detachPlayer(player.current);
-              player.current = p;
-              if (!p) return;
-              engine.setPerformance(video.points, p);
-              onTempo(Math.round(engine.getTempoScale() * 4) / 4);
-              onStatus("ready");
-              setError("");
-            }}
-            onError={(message, unavailable) => {
-              setError(message);
-              if (unavailable) {
-                engine.setPerformance(video.points);
-                onStatus("off");
-              } else {
-                engine.pause();
-                setCollapsed(false);
-              }
-            }}
-            onRate={(rate) => {
-              if (rate !== engine.getTempoScale()) onTempo(rate);
-            }}
-            onState={(p, state) => {
-              if (state === PlayerState.PLAYING) setError("");
-              engine.videoStateChanged(p, state);
-            }}
-          />
+        <div
+          className={`mx-auto max-w-full ${isResizing ? "pointer-events-none" : ""}`}
+          style={{ height: videoHeight, width: (videoHeight * 16) / 9 }}
+        >
+          {instagram ? (
+            <InstagramPlayer
+              key={video.videoId}
+              videoId={video.videoId}
+              onReady={handlePlayerReady}
+              onError={handlePlayerError}
+              onRate={handlePlayerRate}
+              onState={handlePlayerState}
+            />
+          ) : (
+            <YouTubePlayer
+              videoId={video.videoId}
+              startSeconds={video.points[0]?.seconds ?? 0}
+              onReady={handlePlayerReady}
+              onError={handlePlayerError}
+              onRate={handlePlayerRate}
+              onState={handlePlayerState}
+            />
+          )}
         </div>
       </div>
       <div className="relative flex items-center gap-2 px-1">
         {instagram ? (
-          <a href={`https://www.instagram.com/p/${video.videoId.split(":")[1]}/`} target="_blank" rel="noreferrer" aria-label="Open on Instagram">
+          <a
+            href={`https://www.instagram.com/p/${video.videoId.split(":")[1]}/`}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Open on Instagram"
+          >
             <Instagram className="ml-1 text-pink-500" size={18} />
           </a>
-        ) : <Youtube className="ml-1 text-red-500" size={18} />}
+        ) : (
+          <Youtube className="ml-1 text-red-500" size={18} />
+        )}
         {videos && videos.length > 1 && (
           <select
             className={field}
@@ -256,6 +405,7 @@ export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatu
               if (e.button !== 0 || !e.isPrimary) return;
               e.currentTarget.setPointerCapture(e.pointerId);
               drag.current = { y: e.clientY, height: videoHeight };
+              setIsResizing(true);
             }}
             onPointerMove={(e) => {
               if (!drag.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
@@ -263,6 +413,7 @@ export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatu
             }}
             onLostPointerCapture={() => {
               drag.current = null;
+              setIsResizing(false);
             }}
             onDoubleClick={() => setHeight(null)}
             onKeyDown={(e) => {
@@ -300,4 +451,4 @@ export function PerformancePanel({ id, preferredVideo, hasVideo, engine, onStatu
       )}
     </section>
   );
-}
+});

@@ -302,3 +302,54 @@ test("Instagram resolver redirects only to signed media hosts and never caches t
   url = null;
   assert.equal((await GET(link)).status, 502);
 });
+
+test("interactive video seeks avoid cueVideoById storms, update playhead immediately, and play from target", async t => {
+  let cueCalls = 0;
+  let seekCalls = [];
+  let time = 5.063;
+  let state = 5; // CUED
+  globalThis.window = { setInterval() { return 1; }, clearInterval() {} };
+  const player = {
+    getPlayerState: () => state,
+    getVideoData: () => ({ video_id: video.videoId }),
+    cueVideoById(_, sec) { cueCalls++; time = sec; },
+    seekTo(sec, allowSeekAhead) { seekCalls.push({ sec, allowSeekAhead }); time = sec; },
+    getCurrentTime: () => time,
+    setPlaybackRate() {},
+    playVideo() { state = 1; },
+    pauseVideo() { state = 2; },
+  };
+  const engine = new TabPlaybackEngine();
+  t.after(() => { engine.destroy(); delete globalThis.window; });
+
+  let notifications = 0;
+  const unsub = engine.subscribe(() => { notifications++; });
+  engine.loadSong(example);
+  engine.setPerformance(video.points, player);
+  assert.equal(cueCalls, 1, "initial setPerformance cues once");
+
+  // Rapid clicks while CUED must NOT hammer cueVideoById, while playhead updates immediately
+  engine.seek(16, { interactive: true });
+  engine.seek(32, { interactive: true });
+  engine.seek(64, { interactive: true });
+  assert.equal(cueCalls, 1, "rapid interactive clicks while cued must not re-cue immediately");
+  assert.equal(engine.getCurrentBeat(), 64, "playhead reflects target immediately");
+  assert.ok(notifications >= 3, "subscribers notified immediately");
+
+  // Dragging preview while CUED also updates playhead without re-cueing
+  engine.seek(48, { preview: true });
+  assert.equal(cueCalls, 1);
+  assert.equal(engine.getCurrentBeat(), 48);
+
+  // Pressing play cancels deferred cue and seeks directly to the latest clicked position
+  await engine.play();
+  assert.equal(state, 1);
+  assert.equal(seekCalls.length, 1);
+  assert.equal(seekCalls[0].allowSeekAhead, true);
+  assert.ok(Math.abs(time - (engine.beatToSongSec(48) + video.points[0].seconds)) < 1e-6);
+
+  // Binary search BPM lookup returns valid finite tempo across mapped sync segments
+  const bpm = engine.getBaseBpmAtBeat(64);
+  assert.ok(Number.isFinite(bpm) && bpm > 0);
+  unsub();
+});

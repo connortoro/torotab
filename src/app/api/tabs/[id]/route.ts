@@ -1,15 +1,31 @@
+import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
-import { deleteTab, getTabWithBytes } from "@/lib/storage/tabStore";
+import { deleteTab, getTabBundle, getTabWithBytes } from "@/lib/storage/tabStore";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await context.params;
+    const format = request.nextUrl.searchParams.get("format");
+
+    if (format === "bundle") {
+      const bundle = await getTabBundle(id);
+      if (!bundle) {
+        return NextResponse.json({ error: "Tab not found." }, { status: 404 });
+      }
+      return NextResponse.json(bundle, {
+        status: 200,
+        headers: {
+          "Cache-Control": "public, max-age=30, stale-while-revalidate=300",
+        },
+      });
+    }
+
     const result = await getTabWithBytes(id);
     if (!result) {
       return NextResponse.json({ error: "Tab not found." }, { status: 404 });
@@ -23,7 +39,7 @@ export async function GET(
         "X-Tab-Id": result.meta.id,
         "X-Tab-Video-Count": String(result.meta.videoCount ?? 0),
         "X-Tab-Filename": encodeURIComponent(result.meta.fileName),
-        "Cache-Control": "private, max-age=300",
+        "Cache-Control": "public, max-age=300, stale-while-revalidate=3600",
       },
     });
   } catch (err) {
@@ -42,6 +58,11 @@ export async function DELETE(
     const deleted = await deleteTab(id);
     if (!deleted) {
       return NextResponse.json({ error: "Tab not found." }, { status: 404 });
+    }
+    try {
+      revalidatePath("/");
+    } catch {
+      // Outside Next.js request context
     }
     return NextResponse.json({ deleted: true, id });
   } catch (err) {

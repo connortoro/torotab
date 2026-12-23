@@ -50,10 +50,20 @@ body {
   overscroll-behavior-y: none;
 }
 
-/* Matte dyed paper surface with subtle theme-tinted ambient lighting */
+/* Matte dyed paper surface — GPU-isolated fixed stage behind content (never blends over video/canvas!) */
 .paper-backdrop {
   position: relative;
   background-color: transparent;
+}
+
+.paper-bg-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  contain: strict;
+  isolation: isolate;
+  background-color: var(--color-ink-0);
   background-image:
     radial-gradient(
       900px 460px at 50% -80px,
@@ -65,7 +75,18 @@ body {
       var(--theme-glow-2),
       transparent 72%
     );
-  background-attachment: fixed;
+}
+
+/* Tactile paper-tooth grain on the page background */
+.paper-bg-tooth {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: url("/textures/paper-grain.png");
+  background-repeat: repeat;
+  background-size: 384px 384px;
+  opacity: 0.12;
+  mix-blend-mode: overlay;
 }
 
 /* Tactile seamless paper grain across the viewport */
@@ -74,24 +95,12 @@ body {
   inset: 0;
   z-index: 40;
   pointer-events: none;
+  contain: strict;
   background-image: url("/textures/paper-grain.png");
   background-repeat: repeat;
   background-size: 320px 320px;
   opacity: 0.14;
   mix-blend-mode: soft-light;
-}
-
-/* Paper-tooth grain on the page background */
-.paper-bg-tooth {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image: url("/textures/paper-grain.png");
-  background-repeat: repeat;
-  background-size: 384px 384px;
-  opacity: 0.12;
-  mix-blend-mode: overlay;
 }
 
 /* Tactile matte cardstock surface for containers & dock */

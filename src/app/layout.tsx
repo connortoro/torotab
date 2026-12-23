@@ -64,6 +64,10 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
+        <link rel="preconnect" href="https://www.youtube.com" />
+        <link rel="preconnect" href="https://i.ytimg.com" />
+        <link rel="preconnect" href="https://s.ytimg.com" />
+        <link rel="dns-prefetch" href="https://www.youtube.com" />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="text-fg-0 font-sans antialiased selection:bg-amber/25 selection:text-fg-0 overflow-x-clip">

@@ -1,6 +1,14 @@
 import { instrumentFor, isGuitar } from "./instruments";
-import * as alphaTab from "@coderline/alphatab";
+import type * as AlphaTab from "@coderline/alphatab";
 import { parseAsciiTab } from "./asciiParser";
+
+let alphaTabPromise: Promise<typeof AlphaTab> | null = null;
+function loadAlphaTab(): Promise<typeof AlphaTab> {
+  if (!alphaTabPromise) {
+    alphaTabPromise = import("@coderline/alphatab");
+  }
+  return alphaTabPromise;
+}
 import {
   BendType,
   LegatoType,
@@ -119,7 +127,7 @@ function mapBendType(
 }
 
 function extractNoteBendAndTie(
-  n: alphaTab.model.Note,
+  n: AlphaTab.model.Note,
   beatDurationBeats: number
 ): {
   hasBend: boolean;
@@ -127,10 +135,10 @@ function extractNoteBendAndTie(
   bendPoints?: TabBendPoint[];
   tiedDurationBeats?: number;
 } {
-  const chain: alphaTab.model.Note[] = [n];
+  const chain: AlphaTab.model.Note[] = [n];
   if (!n.isTieDestination && n.isTieOrigin && n.tieDestination) {
-    const visited = new Set<alphaTab.model.Note>([n]);
-    let curr: alphaTab.model.Note | null = n.tieDestination;
+    const visited = new Set<AlphaTab.model.Note>([n]);
+    let curr: AlphaTab.model.Note | null = n.tieDestination;
     while (curr && !visited.has(curr)) {
       visited.add(curr);
       chain.push(curr);
@@ -210,7 +218,7 @@ function extractNoteBendAndTie(
 }
 
 function normalizeAlphaTabScore(
-  score: alphaTab.model.Score,
+  score: AlphaTab.model.Score,
   fileName?: string
 ): TabSong {
   const initialBpm = score.tempo > 0 ? score.tempo : 120;
@@ -411,6 +419,7 @@ export async function parseTabBytes(
   }
 
   try {
+    const alphaTab = await loadAlphaTab();
     const settings = new alphaTab.Settings();
     const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(
       bytes,

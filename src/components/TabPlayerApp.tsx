@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Check,
   ChevronDown,
@@ -25,6 +26,16 @@ import {
   saveSession,
   saveSettings,
 } from "@/lib/storage/localPrefs";
+import {
+  ClientTabBundle,
+  fetchTabBundle,
+  fetchTabList,
+  getCachedTabBundle,
+  invalidateTabList,
+  seedTabBundle,
+  seedTabList,
+  updateCachedBundleVideos,
+} from "@/lib/storage/tabCache";
 import { StoredTabMeta } from "@/lib/storage/types";
 import {
   parseTabBytes,
@@ -38,12 +49,17 @@ import {
   ThemeId,
   applyThemeCssVars,
 } from "@/lib/theme";
+import { PerformanceVideo, validVideo } from "@/lib/videoSync";
 import { FretboardView } from "./FretboardView";
-import { UploadModal } from "./UploadModal";
-import { validVideo } from "@/lib/videoSync";
 import { TabSearchModal } from "./TabSearchModal";
 import { PerformancePanel } from "./PerformancePanel";
 import { TabSheet } from "./TabSheet";
+import { preloadYouTubeApi } from "./YouTubePlayer";
+
+const UploadModal = dynamic(
+  () => import("./UploadModal").then((m) => m.UploadModal),
+  { ssr: false }
+);
 
 const TONE_LABELS: Record<GuitarTone, string> = {
   acoustic: "Acoustic",
@@ -61,25 +77,26 @@ function formatDuration(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
 
-const BrandGlyph: React.FC<{ accent: string; accent2: string }> = ({
-  accent,
-  accent2,
-}) => (
-  <svg
-    width="20"
-    height="16"
-    viewBox="0 0 24 20"
-    aria-label="torotab"
-    className="block text-fg-2"
-  >
-    <g fill="currentColor" opacity="0.55">
-      {[2, 5, 8, 11, 14, 17].map((y) => (
-        <rect key={y} x="0" y={y} width="24" height="1" />
-      ))}
-    </g>
-    <rect x="6" y="12" width="4.5" height="4.5" rx="1.25" fill={accent2} />
-    <rect x="14" y="6" width="5" height="5" rx="1.5" fill={accent} />
-  </svg>
+const BrandGlyph: React.FC<{ accent: string; accent2: string }> = React.memo(
+  function BrandGlyph({ accent, accent2 }) {
+    return (
+      <svg
+        width="20"
+        height="16"
+        viewBox="0 0 24 20"
+        aria-label="torotab"
+        className="block text-fg-2"
+      >
+        <g fill="currentColor" opacity="0.55">
+          {[2, 5, 8, 11, 14, 17].map((y) => (
+            <rect key={y} x="0" y={y} width="24" height="1" />
+          ))}
+        </g>
+        <rect x="6" y="12" width="4.5" height="4.5" rx="1.25" fill={accent2} />
+        <rect x="14" y="6" width="5" height="5" rx="1.5" fill={accent} />
+      </svg>
+    );
+  }
 );
 
 const PlayGlyph: React.FC = () => (
@@ -173,7 +190,7 @@ const Toggle: React.FC<ToggleProps> = ({
 const ThemeDropup: React.FC<{
   themeId: ThemeId;
   onSelect: (id: ThemeId) => void;
-}> = ({ themeId, onSelect }) => {
+}> = React.memo(function ThemeDropup({ themeId, onSelect }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const active = THEMES[themeId];
@@ -255,7 +272,6 @@ const ThemeDropup: React.FC<{
                       : "text-fg-1 hover:bg-fg-0/[0.05] hover:text-fg-0"
                   }`}
                 >
-                  {/* 4-chip mini palette preview: canvas bg, elevated surface, primary & secondary accents */}
                   <span
                     aria-hidden="true"
                     className="flex h-5 w-11 shrink-0 overflow-hidden rounded-[4px] ring-1 ring-white/10"
@@ -282,9 +298,7 @@ const ThemeDropup: React.FC<{
                   </span>
                   <Check
                     className={`h-3.5 w-3.5 shrink-0 transition-opacity ${
-                      isSelected
-                        ? "opacity-100 text-amber"
-                        : "opacity-0"
+                      isSelected ? "opacity-100 text-amber" : "opacity-0"
                     }`}
                     strokeWidth={2.25}
                   />
@@ -296,31 +310,52 @@ const ThemeDropup: React.FC<{
       )}
     </div>
   );
-};
+});
 
-export const TabPlayerApp: React.FC = () => {
+export interface TabPlayerAppProps {
+  initialTabs?: StoredTabMeta[];
+  initialBundle?: ClientTabBundle | null;
+}
+
+export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
+  initialTabs,
+  initialBundle,
+}) => {
+  const initialTrackIdx = useMemo(
+    () => (initialBundle?.song ? pickDefaultTrackIndex(initialBundle.song) : 0),
+    // Only computed once for initial hydration
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
   const engineRef = useRef<TabPlaybackEngine | null>(null);
   if (!engineRef.current) {
-    engineRef.current = new TabPlaybackEngine();
+    const eng = new TabPlaybackEngine();
+    if (initialBundle?.song) {
+      eng.loadSong(initialBundle.song, initialTrackIdx);
+    }
+    engineRef.current = eng;
   }
   const engine = engineRef.current;
-
-
 
   const [themeId, setThemeId] = useState<ThemeId>(DEFAULT_SETTINGS.themeId);
   const theme = THEMES[themeId];
 
-  const [song, setSong] = useState<TabSong | null>(null);
-  const [tones, setTones] = useState<(GuitarTone | undefined)[]>([]);
+  const [song, setSong] = useState<TabSong | null>(
+    () => initialBundle?.song ?? null
+  );
+  const [tones, setTones] = useState<(GuitarTone | undefined)[]>(() =>
+    initialBundle?.song ? initialBundle.song.tracks.map(() => undefined) : []
+  );
   const [backing, setBacking] = useState(DEFAULT_BACKING);
-  const [trackIndex, setTrackIndex] = useState(0);
-  const [videoStatus, setVideoStatus] = useState<"loading" | "ready" | "off">("off");
+  const [trackIndex, setTrackIndex] = useState(initialTrackIdx);
+  const [videoStatus, setVideoStatus] = useState<"loading" | "ready" | "off">(
+    () => (initialBundle?.videos?.length ? "loading" : "off")
+  );
   const videoReady = videoStatus === "ready";
   const [loop, setLoop] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [loadingSounds, setLoadingSounds] = useState(false);
-  const [currentBeat, setCurrentBeat] = useState(0);
-  const [currentMeasureIndex, setCurrentMeasureIndex] = useState(0);
 
   const [tempoScale, setTempoScale] = useState(1.0);
   const [showFretboard, setShowFretboard] = useState(
@@ -329,26 +364,61 @@ export const TabPlayerApp: React.FC = () => {
   const [leftHanded, setLeftHanded] = useState(DEFAULT_SETTINGS.leftHanded);
   const [metronome, setMetronome] = useState(DEFAULT_SETTINGS.metronome);
 
-  const [isLoading, setIsLoading] = useState(true);
-  const playbackPending = isLoading || videoStatus === "loading";
+  const [isLoading, setIsLoading] = useState(() => !initialBundle?.song);
+  const [isSwitchingTab, setIsSwitchingTab] = useState(false);
+  const playbackPending = isLoading || isSwitchingTab || videoStatus === "loading";
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isMac, setIsMac] = useState(true);
 
   const [loadedFile, setLoadedFile] = useState<File | null>(null);
-  const [savedTab, setSavedTab] = useState<Pick<StoredTabMeta, "id" | "videoCount"> | null>(null);
+  const [savedTab, setSavedTab] = useState<Pick<
+    StoredTabMeta,
+    "id" | "videoCount"
+  > | null>(() =>
+    initialBundle?.tab
+      ? { id: initialBundle.tab.id, videoCount: initialBundle.tab.videoCount }
+      : null
+  );
+  const [savedVideos, setSavedVideos] = useState<PerformanceVideo[] | undefined>(
+    () => initialBundle?.videos
+  );
   const savedTabId = savedTab?.id ?? null;
   const [upload, setUpload] = useState<{ file: File | null } | null>(null);
-  const [imported, setImported] = useState<{ tabId: string; videoId?: string; revision: number }>();
+  const [imported, setImported] = useState<{
+    tabId: string;
+    videoId?: string;
+    revision: number;
+  }>();
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [libraryRefreshKey, setLibraryRefreshKey] = useState(0);
 
+  // Direct DOM refs for 0-re-render playback progress / bar / time / BPM updates
+  const barNumRef = useRef<HTMLSpanElement | null>(null);
+  const currentTimeRef = useRef<HTMLSpanElement | null>(null);
+  const totalTimeRef = useRef<HTMLSpanElement | null>(null);
+  const scrubberFillRef = useRef<HTMLDivElement | null>(null);
+  const scrubberThumbRef = useRef<HTMLDivElement | null>(null);
+  const scrubberSliderRef = useRef<HTMLDivElement | null>(null);
+  const bpmNumRef = useRef<HTMLSpanElement | null>(null);
+  const scrubberDraggingRef = useRef(false);
+  const scrubberLastBeatRef = useRef(0);
+
   const settingsHydratedRef = useRef(false);
-  const activeSourceRef = useRef<PersistedTabSource | null>(null);
-  const trackIndexRef = useRef(0);
+  const activeSourceRef = useRef<PersistedTabSource | null>(
+    initialBundle?.tab
+      ? {
+          kind: "library",
+          tabId: initialBundle.tab.id,
+          fileName: initialBundle.tab.fileName,
+        }
+      : null
+  );
+  const trackIndexRef = useRef(initialTrackIdx);
   const tempoScaleRef = useRef(1.0);
   const lastBeatSaveAtRef = useRef(0);
+  const loadSeqRef = useRef(0);
 
   const persistSession = useCallback(
     (overrides?: {
@@ -368,6 +438,100 @@ export const TabPlayerApp: React.FC = () => {
     },
     [engine]
   );
+
+  // Zero-re-render dock playhead telemetry loop (updates DOM directly, 0% CPU when idle!)
+  useEffect(() => {
+    let rafId = 0;
+    let disposed = false;
+    let lastBar = "";
+    let lastCur = "";
+    let lastTot = "";
+    let lastBpm = "";
+    let lastAriaBeat = -1;
+    let lastPlaying = engine.getIsPlaying();
+
+    const syncDom = () => {
+      rafId = 0;
+      if (disposed) return;
+
+      const playing = engine.getIsPlaying();
+      if (playing !== lastPlaying) {
+        lastPlaying = playing;
+        setIsPlaying(playing);
+      }
+
+      const beat = engine.getCurrentBeat();
+      const measureIdx = engine.getMeasureAtBeat(beat);
+      const curSec = engine.getCurrentTimeSec();
+      const totSec = engine.getTotalDurationSec();
+      const ratio = totSec > 0 ? Math.max(0, Math.min(1, curSec / totSec)) : 0;
+
+      const barText = song ? String(measureIdx + 1) : "—";
+      if (barNumRef.current && barText !== lastBar) {
+        lastBar = barText;
+        barNumRef.current.textContent = barText;
+      }
+
+      const curText = formatDuration(curSec);
+      if (currentTimeRef.current && curText !== lastCur) {
+        lastCur = curText;
+        currentTimeRef.current.textContent = curText;
+      }
+
+      const totText = formatDuration(totSec);
+      if (totalTimeRef.current && totText !== lastTot) {
+        lastTot = totText;
+        totalTimeRef.current.textContent = totText;
+      }
+
+      if (scrubberFillRef.current) {
+        scrubberFillRef.current.style.transform = `scaleX(${ratio})`;
+      }
+      if (scrubberThumbRef.current) {
+        scrubberThumbRef.current.style.left = `${ratio * 100}%`;
+      }
+
+      const roundedBeat = Math.round(beat);
+      if (scrubberSliderRef.current && roundedBeat !== lastAriaBeat) {
+        lastAriaBeat = roundedBeat;
+        scrubberSliderRef.current.setAttribute(
+          "aria-valuenow",
+          String(roundedBeat)
+        );
+      }
+
+      const bpmText = song
+        ? String(Math.round(engine.getBaseBpmAtBeat(beat) * engine.getTempoScale()))
+        : "120";
+      if (bpmNumRef.current && bpmText !== lastBpm) {
+        lastBpm = bpmText;
+        bpmNumRef.current.textContent = bpmText;
+      }
+
+      if (playing) {
+        const now = Date.now();
+        if (now - lastBeatSaveAtRef.current >= 1500) {
+          lastBeatSaveAtRef.current = now;
+          persistSession({ currentBeat: beat });
+        }
+        rafId = requestAnimationFrame(syncDom);
+      }
+    };
+
+    const scheduleSync = () => {
+      if (disposed || rafId !== 0) return;
+      rafId = requestAnimationFrame(syncDom);
+    };
+
+    const unsub = engine.subscribe(scheduleSync);
+    syncDom();
+
+    return () => {
+      disposed = true;
+      if (rafId !== 0) cancelAnimationFrame(rafId);
+      unsub();
+    };
+  }, [engine, song, persistSession]);
 
   // Sync settings to localStorage whenever they change (after initial hydration)
   useEffect(() => {
@@ -431,6 +595,7 @@ export const TabPlayerApp: React.FC = () => {
         tempoScale?: number;
         currentBeat?: number;
         scrollToTop?: boolean;
+        hasIncomingVideo?: boolean;
       }
     ) => {
       const requestedTrack = options?.trackIndex;
@@ -459,12 +624,14 @@ export const TabPlayerApp: React.FC = () => {
       engine.loadSong(loaded, validTrack);
       engine.setLoop(false);
       setLoop(false);
-      setVideoStatus("off");
-      setTones(loaded.tracks.map((track, i) => {
-        const tone = loadTone(loaded, track);
-        if (tone) engine.setGuitarTone(i, tone);
-        return tone;
-      }));
+      setVideoStatus(options?.hasIncomingVideo ? "loading" : "off");
+      setTones(
+        loaded.tracks.map((track, i) => {
+          const tone = loadTone(loaded, track);
+          if (tone) engine.setGuitarTone(i, tone);
+          return tone;
+        })
+      );
       engine.setTempoScale(nextTempo);
       if (nextBeat > 0) {
         engine.seek(nextBeat);
@@ -478,8 +645,6 @@ export const TabPlayerApp: React.FC = () => {
       setTempoScale(nextTempo);
       setIsPlaying(false);
       setLoadingSounds(false);
-      setCurrentBeat(nextBeat);
-      setCurrentMeasureIndex(engine.getMeasureAtBeat(nextBeat));
       setError(null);
 
       if (options?.scrollToTop !== false) {
@@ -495,102 +660,145 @@ export const TabPlayerApp: React.FC = () => {
     [engine]
   );
 
-  const loadLibraryTab = useCallback(
-    async (tab: StoredTabMeta) => {
-      setSearchOpen(false);
-      setIsLoading(true);
-      setError(null);
-      setUploadNotice(null);
-      try {
-        const res = await fetch(`/api/tabs/${encodeURIComponent(tab.id)}`);
-        if (!res.ok) throw new Error("Failed to load tab from library.");
-        const buf = await res.arrayBuffer();
-        const parsed = await parseTabBytes(new Uint8Array(buf), tab.fileName);
-        const applied = applyLoadedSong(parsed);
-        setLoadedFile(null);
-        setSavedTab(tab);
-        const source: PersistedTabSource = {
-          kind: "library",
-          tabId: tab.id,
-          fileName: tab.fileName,
-        };
-        activeSourceRef.current = source;
-        clearLocalTabData();
-        persistSession({ source, ...applied });
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to load tab from library."
-        );
-      } finally {
-        setIsLoading(false);
+  const applyLibraryBundle = useCallback(
+    (
+      bundle: ClientTabBundle,
+      options?: {
+        trackIndex?: number;
+        tempoScale?: number;
+        currentBeat?: number;
+        scrollToTop?: boolean;
       }
+    ) => {
+      const hasYouTube = bundle.videos.some(
+        (v) => !v.videoId.startsWith("instagram:")
+      );
+      if (hasYouTube) void preloadYouTubeApi();
+
+      const applied = applyLoadedSong(bundle.song, {
+        ...options,
+        hasIncomingVideo: bundle.videos.length > 0,
+      });
+      setLoadedFile(null);
+      setSavedTab({ id: bundle.tab.id, videoCount: bundle.videos.length });
+      setSavedVideos(bundle.videos);
+      const source: PersistedTabSource = {
+        kind: "library",
+        tabId: bundle.tab.id,
+        fileName: bundle.tab.fileName,
+      };
+      activeSourceRef.current = source;
+      clearLocalTabData();
+      persistSession({ source, ...applied });
     },
     [applyLoadedSong, persistSession]
   );
 
+  const loadLibraryTab = useCallback(
+    async (tab: StoredTabMeta) => {
+      const seq = ++loadSeqRef.current;
+      setSearchOpen(false);
+      setError(null);
+      setUploadNotice(null);
+
+      // Instant 0ms path if already in memory cache (e.g., from hover prefetch or previous visit!)
+      const memHit = getCachedTabBundle(tab.id);
+      if (memHit) {
+        applyLibraryBundle(memHit);
+        setIsLoading(false);
+        setIsSwitchingTab(false);
+        return;
+      }
+
+      if (song) setIsSwitchingTab(true);
+      else setIsLoading(true);
+
+      try {
+        const bundle = await fetchTabBundle(tab.id, {
+          onRevalidate: (fresh) => {
+            if (activeSourceRef.current?.kind === "library" &&
+                activeSourceRef.current.tabId === fresh.tab.id) {
+              setSavedVideos(fresh.videos);
+              setSavedTab({ id: fresh.tab.id, videoCount: fresh.videos.length });
+            }
+          },
+        });
+        if (seq !== loadSeqRef.current) return;
+        applyLibraryBundle(bundle);
+      } catch (err) {
+        if (seq !== loadSeqRef.current) return;
+        setError(
+          err instanceof Error ? err.message : "Failed to load tab from library."
+        );
+      } finally {
+        if (seq === loadSeqRef.current) {
+          setIsLoading(false);
+          setIsSwitchingTab(false);
+        }
+      }
+    },
+    [applyLibraryBundle, song]
+  );
+
   const loadSampleTab = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setIsLoading(true);
     setError(null);
     setUploadNotice(null);
     try {
-      const listRes = await fetch("/api/tabs", { cache: "no-store" });
-      if (listRes.ok) {
-        const data = await listRes.json();
-        const tabs: StoredTabMeta[] = Array.isArray(data.tabs) ? data.tabs : [];
-        const initial =
-          tabs.find((t) => t.id === "halo-fingerstyle-guitar-cover-a6d804ec") ??
-          tabs.find((t) => t.fileName.toLowerCase() === "halo.gp5") ??
-          tabs.find((t) => t.fileName.toLowerCase() === "canon.gp") ??
-          tabs[0];
-        if (initial) {
-          const tabRes = await fetch(
-            `/api/tabs/${encodeURIComponent(initial.id)}`
-          );
-          if (tabRes.ok) {
-            const buf = await tabRes.arrayBuffer();
-            const parsed = await parseTabBytes(
-              new Uint8Array(buf),
-              initial.fileName
-            );
-            const applied = applyLoadedSong(parsed);
-            setLoadedFile(null);
-            setSavedTab(initial);
-            const source: PersistedTabSource = {
-              kind: "library",
-              tabId: initial.id,
-              fileName: initial.fileName,
-            };
-            activeSourceRef.current = source;
-            clearLocalTabData();
-            persistSession({ source, ...applied });
-            return;
-          }
-        }
+      const tabs = await fetchTabList();
+      if (seq !== loadSeqRef.current) return;
+      const initial =
+        tabs.find((t) => t.id === "halo-fingerstyle-guitar-cover-a6d804ec") ??
+        tabs.find((t) => t.fileName.toLowerCase() === "halo.gp5") ??
+        tabs.find((t) => t.fileName.toLowerCase() === "canon.gp") ??
+        tabs[0];
+      if (initial) {
+        const bundle = await fetchTabBundle(initial.id);
+        if (seq !== loadSeqRef.current) return;
+        applyLibraryBundle(bundle);
+        return;
       }
 
       const res = await fetch("/samples/canon.gp");
       if (!res.ok) throw new Error("Sample tab file not found.");
       const buf = await res.arrayBuffer();
+      if (seq !== loadSeqRef.current) return;
       const parsed = await parseTabBytes(new Uint8Array(buf), "canon.gp");
+      if (seq !== loadSeqRef.current) return;
       const applied = applyLoadedSong(parsed);
       setLoadedFile(null);
       setSavedTab(null);
+      setSavedVideos(undefined);
       const source: PersistedTabSource = { kind: "sample" };
       activeSourceRef.current = source;
       clearLocalTabData();
       persistSession({ source, ...applied });
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setError(
         err instanceof Error ? err.message : "Failed to load sample tab."
       );
     } finally {
-      setIsLoading(false);
+      if (seq === loadSeqRef.current) {
+        setIsLoading(false);
+      }
     }
-  }, [applyLoadedSong, persistSession]);
+  }, [applyLibraryBundle, applyLoadedSong, persistSession]);
 
-  // Initial mount: hydrate settings and restore previously open tab (or fallback to sample)
+  // Initial mount: seed caches from SSR data, hydrate settings, and restore session seamlessly
   useEffect(() => {
     let cancelled = false;
+
+    if (initialTabs && initialTabs.length > 0) {
+      seedTabList(initialTabs);
+    }
+    if (initialBundle) {
+      seedTabBundle(initialBundle);
+      if (initialBundle.videos.some((v) => !v.videoId.startsWith("instagram:"))) {
+        void preloadYouTubeApi();
+      }
+    }
 
     setIsMac(
       /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
@@ -606,46 +814,105 @@ export const TabPlayerApp: React.FC = () => {
 
     const restoreInitialTab = async () => {
       const session = loadSession();
+
+      // Fast path: SSR already hydrated the exact tab we need! Zero network, no engine reset!
+      if (
+        initialBundle &&
+        (!session ||
+          (session.source.kind === "library" &&
+            session.source.tabId === initialBundle.tab.id))
+      ) {
+        const loaded = initialBundle.song;
+        const requestedTrack = session?.trackIndex;
+        const validTrack =
+          typeof requestedTrack === "number" &&
+          Number.isInteger(requestedTrack) &&
+          requestedTrack >= 0 &&
+          requestedTrack < loaded.tracks.length &&
+          !loaded.tracks[requestedTrack]?.isPercussion
+            ? requestedTrack
+            : initialTrackIdx;
+        const nextTempo =
+          typeof session?.tempoScale === "number" &&
+          Number.isFinite(session.tempoScale)
+            ? Math.round(
+                Math.max(0.25, Math.min(1.5, session.tempoScale)) * 100
+              ) / 100
+            : 1.0;
+        const nextBeat =
+          typeof session?.currentBeat === "number" &&
+          Number.isFinite(session.currentBeat)
+            ? Math.max(0, Math.min(loaded.totalBeats, session.currentBeat))
+            : 0;
+
+        if (validTrack !== trackIndexRef.current) {
+          trackIndexRef.current = validTrack;
+          engine.setTrackIndex(validTrack);
+          setTrackIndex(validTrack);
+        }
+        setTones(
+          loaded.tracks.map((track, i) => {
+            const tone = loadTone(loaded, track);
+            if (tone) engine.setGuitarTone(i, tone);
+            return tone;
+          })
+        );
+        if (nextTempo !== 1.0) {
+          tempoScaleRef.current = nextTempo;
+          engine.setTempoScale(nextTempo);
+          setTempoScale(nextTempo);
+        }
+        if (nextBeat > 0) {
+          engine.seek(nextBeat);
+        }
+        const source: PersistedTabSource = {
+          kind: "library",
+          tabId: initialBundle.tab.id,
+          fileName: initialBundle.tab.fileName,
+        };
+        activeSourceRef.current = source;
+        persistSession({
+          source,
+          trackIndex: validTrack,
+          tempoScale: nextTempo,
+          currentBeat: nextBeat,
+        });
+        setIsLoading(false);
+        return;
+      }
+
       if (session) {
-        setIsLoading(true);
+        if (!initialBundle) setIsLoading(true);
+        else setIsSwitchingTab(true);
         setError(null);
         setUploadNotice(null);
         try {
           if (session.source.kind === "library") {
-            const res = await fetch(
-              `/api/tabs/${encodeURIComponent(session.source.tabId)}`,
-              { cache: "no-store" }
-            );
-            if (res.ok) {
-              const buf = await res.arrayBuffer();
-              if (cancelled) return;
-              const headerName = res.headers.get("X-Tab-Filename");
-              const fileName =
-                session.source.fileName ||
-                (headerName ? decodeURIComponent(headerName) : "tab.gp");
-              const parsed = await parseTabBytes(new Uint8Array(buf), fileName);
-              if (cancelled) return;
-              const applied = applyLoadedSong(parsed, {
-                trackIndex: session.trackIndex,
-                tempoScale: session.tempoScale,
-                currentBeat: session.currentBeat,
-                scrollToTop: false,
-              });
-              setLoadedFile(null);
-              setSavedTab({
-                id: session.source.tabId,
-                videoCount: Number(res.headers.get("X-Tab-Video-Count")),
-              });
-              const source: PersistedTabSource = {
-                kind: "library",
-                tabId: session.source.tabId,
-                fileName,
-              };
-              activeSourceRef.current = source;
-              persistSession({ source, ...applied });
-              setIsLoading(false);
-              return;
-            }
+            const bundle = await fetchTabBundle(session.source.tabId, {
+              onRevalidate: (fresh) => {
+                if (
+                  !cancelled &&
+                  activeSourceRef.current?.kind === "library" &&
+                  activeSourceRef.current.tabId === fresh.tab.id
+                ) {
+                  setSavedVideos(fresh.videos);
+                  setSavedTab({
+                    id: fresh.tab.id,
+                    videoCount: fresh.videos.length,
+                  });
+                }
+              },
+            });
+            if (cancelled) return;
+            applyLibraryBundle(bundle, {
+              trackIndex: session.trackIndex,
+              tempoScale: session.tempoScale,
+              currentBeat: session.currentBeat,
+              scrollToTop: false,
+            });
+            setIsLoading(false);
+            setIsSwitchingTab(false);
+            return;
           } else if (session.source.kind === "local") {
             const localData = loadLocalTabData();
             if (localData && localData.fileName === session.source.fileName) {
@@ -667,6 +934,7 @@ export const TabPlayerApp: React.FC = () => {
               });
               setLoadedFile(restoredFile);
               setSavedTab(null);
+              setSavedVideos(undefined);
               const source: PersistedTabSource = {
                 kind: "local",
                 fileName: localData.fileName,
@@ -675,6 +943,7 @@ export const TabPlayerApp: React.FC = () => {
               activeSourceRef.current = source;
               persistSession({ source, ...applied });
               setIsLoading(false);
+              setIsSwitchingTab(false);
               return;
             }
           } else if (session.source.kind === "sample") {
@@ -695,20 +964,28 @@ export const TabPlayerApp: React.FC = () => {
               });
               setLoadedFile(null);
               setSavedTab(null);
+              setSavedVideos(undefined);
               const source: PersistedTabSource = { kind: "sample" };
               activeSourceRef.current = source;
               persistSession({ source, ...applied });
               setIsLoading(false);
+              setIsSwitchingTab(false);
               return;
             }
           }
         } catch {
-          // Saved tab could not be restored; fall through to default sample tab
+          // Saved tab could not be restored; fall through to default tab
         }
       }
 
       if (!cancelled) {
-        await loadSampleTab();
+        if (initialBundle) {
+          applyLibraryBundle(initialBundle, { scrollToTop: false });
+          setIsLoading(false);
+          setIsSwitchingTab(false);
+        } else {
+          await loadSampleTab();
+        }
       }
     };
 
@@ -718,7 +995,9 @@ export const TabPlayerApp: React.FC = () => {
       cancelled = true;
       engine.destroy();
     };
-  }, [applyLoadedSong, engine, loadSampleTab, persistSession]);
+    // Run once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     engine.setOnEnded(() => {
@@ -739,6 +1018,7 @@ export const TabPlayerApp: React.FC = () => {
         const applied = applyLoadedSong(parsed);
         setLoadedFile(file);
         setSavedTab(null);
+        setSavedVideos(undefined);
         const source: PersistedTabSource = {
           kind: "local",
           fileName: file.name,
@@ -758,56 +1038,100 @@ export const TabPlayerApp: React.FC = () => {
     [applyLoadedSong, persistSession]
   );
 
-  async function saveUpload(file: File) {
-    const formData = new FormData();
-    let videoId: string | undefined;
-    if (/\.torotab$/i.test(file.name)) {
-      if (file.size > 18 * 1024 * 1024) throw new Error("Bundle exceeds 18 MB.");
-      try {
-        const bundle = JSON.parse(await file.text());
-        if (bundle?.version !== 1 || typeof bundle.fileName !== "string" ||
-            typeof bundle.score !== "string" || !validVideo(bundle.video, Infinity)) {
-          throw new Error();
+  const saveUpload = useCallback(
+    async (file: File) => {
+      const formData = new FormData();
+      let videoId: string | undefined;
+      let bundledVideo: PerformanceVideo | undefined;
+      if (/\.torotab$/i.test(file.name)) {
+        if (file.size > 18 * 1024 * 1024)
+          throw new Error("Bundle exceeds 18 MB.");
+        try {
+          const bundle = JSON.parse(await file.text());
+          if (
+            bundle?.version !== 1 ||
+            typeof bundle.fileName !== "string" ||
+            typeof bundle.score !== "string" ||
+            !validVideo(bundle.video, Infinity)
+          ) {
+            throw new Error();
+          }
+          const bytes = Uint8Array.from(atob(bundle.score), (c) =>
+            c.charCodeAt(0)
+          );
+          file = new File([bytes], bundle.fileName);
+          videoId = bundle.video.videoId;
+          bundledVideo = bundle.video;
+          formData.append("video", JSON.stringify(bundle.video));
+        } catch {
+          throw new Error(
+            "Invalid .torotab file. Export it again with the youtube-to-tab skill."
+          );
         }
-        const bytes = Uint8Array.from(atob(bundle.score), c => c.charCodeAt(0));
-        file = new File([bytes], bundle.fileName);
-        videoId = bundle.video.videoId;
-        formData.append("video", JSON.stringify(bundle.video));
-      } catch {
-        throw new Error("Invalid .torotab file. Export it again with the youtube-to-tab skill.");
       }
-    }
-    if (file.size > 10 * 1024 * 1024) throw new Error("Score exceeds 10 MB.");
-    const parsed = await parseTabBytes(new Uint8Array(await file.arrayBuffer()), file.name);
-    formData.append("file", file);
-    const res = await fetch("/api/tabs", { method: "POST", body: formData });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.tab) throw new Error(data?.error || "Failed to upload tab.");
-    const applied = applyLoadedSong(parsed);
-    setError(null);
-    setImported(prev => ({ tabId: data.tab.id, videoId, revision: (prev?.revision ?? 0) + 1 }));
-    setSavedTab(data.tab);
-    setLoadedFile(null);
-    setLibraryRefreshKey(k => k + 1);
-    setUploadNotice(data.alreadyExists ? "Already saved" : "Saved");
-    const source: PersistedTabSource = {
-      kind: "library", tabId: data.tab.id, fileName: data.tab.fileName,
-    };
-    activeSourceRef.current = source;
-    clearLocalTabData();
-    persistSession({ source, ...applied });
-  }
+      if (file.size > 10 * 1024 * 1024) throw new Error("Score exceeds 10 MB.");
+      const parsed = await parseTabBytes(
+        new Uint8Array(await file.arrayBuffer()),
+        file.name
+      );
+      formData.append("file", file);
+      const res = await fetch("/api/tabs", { method: "POST", body: formData });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.tab)
+        throw new Error(data?.error || "Failed to upload tab.");
 
-  const openPicker = useCallback(() => setUpload({ file: loadedFile }), [loadedFile]);
+      invalidateTabList();
+      const videos = bundledVideo ? [bundledVideo] : undefined;
+      if (videos) {
+        seedTabBundle({ tab: data.tab, song: parsed, videos });
+      }
+
+      const applied = applyLoadedSong(parsed, {
+        hasIncomingVideo: Boolean(data.tab.videoCount),
+      });
+      setError(null);
+      setImported((prev) => ({
+        tabId: data.tab.id,
+        videoId,
+        revision: (prev?.revision ?? 0) + 1,
+      }));
+      setSavedTab(data.tab);
+      setSavedVideos(videos);
+      setLoadedFile(null);
+      setLibraryRefreshKey((k) => k + 1);
+      setUploadNotice(data.alreadyExists ? "Already saved" : "Saved");
+      const source: PersistedTabSource = {
+        kind: "library",
+        tabId: data.tab.id,
+        fileName: data.tab.fileName,
+      };
+      activeSourceRef.current = source;
+      clearLocalTabData();
+      persistSession({ source, ...applied });
+    },
+    [applyLoadedSong, persistSession]
+  );
+
+  const openPicker = useCallback(
+    () => setUpload({ file: loadedFile }),
+    [loadedFile]
+  );
 
   const togglePlay = useCallback(() => {
     if (!song || playbackPending) return;
     setError(null);
-    void engine.togglePlay().catch((error) => {
-      console.error("Playback failed", error);
-      setIsPlaying(false);
-      setError(videoReady ? "Couldn’t start video playback." : "Couldn’t load the instruments. Press play to retry.");
-    }).finally(() => setLoadingSounds(engine.getIsLoadingSounds()));
+    void engine
+      .togglePlay()
+      .catch((err) => {
+        console.error("Playback failed", err);
+        setIsPlaying(false);
+        setError(
+          videoReady
+            ? "Couldn’t start video playback."
+            : "Couldn’t load the instruments. Press play to retry."
+        );
+      })
+      .finally(() => setLoadingSounds(engine.getIsLoadingSounds()));
     setLoadingSounds(engine.getIsLoadingSounds());
     const playing = engine.getIsPlaying();
     setIsPlaying(playing);
@@ -818,26 +1142,30 @@ export const TabPlayerApp: React.FC = () => {
 
   const restart = useCallback(() => {
     if (!song) return;
-    engine.seek(0);
-    setCurrentBeat(0);
-    setCurrentMeasureIndex(0);
+    engine.seek(0, { interactive: true });
     persistSession({ currentBeat: 0 });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [engine, persistSession, song]);
 
   const handleSeek = useCallback(
     (beat: number) => {
-      engine.seek(beat);
-      setCurrentBeat(beat);
-      setCurrentMeasureIndex(engine.getMeasureAtBeat(beat));
+      engine.seek(beat, { interactive: true });
       persistSession({ currentBeat: beat });
     },
     [engine, persistSession]
   );
 
+  const handleSeekPreview = useCallback(
+    (beat: number) => {
+      engine.seek(beat, { preview: true });
+    },
+    [engine]
+  );
+
   const updateTempoScale = useCallback(
     (next: number) => {
-      const clamped = Math.round(Math.max(0.25, Math.min(1.5, next)) * 100) / 100;
+      const clamped =
+        Math.round(Math.max(0.25, Math.min(1.5, next)) * 100) / 100;
       tempoScaleRef.current = clamped;
       setTempoScale(clamped);
       engine.setTempoScale(clamped);
@@ -864,18 +1192,23 @@ export const TabPlayerApp: React.FC = () => {
     });
   }, [engine]);
 
-  const handlePlayheadUpdate = useCallback(
-    (beat: number, measureIdx: number) => {
-      setIsPlaying(engine.getIsPlaying());
-      setCurrentBeat(beat);
-      setCurrentMeasureIndex(measureIdx);
-      const now = Date.now();
-      if (now - lastBeatSaveAtRef.current >= 1000) {
-        lastBeatSaveAtRef.current = now;
-        persistSession({ currentBeat: beat });
-      }
+  const handleVideoSaved = useCallback((videos: PerformanceVideo[]) => {
+    setSavedTab((prev) => {
+      if (!prev) return prev;
+      updateCachedBundleVideos(prev.id, videos);
+      return { ...prev, videoCount: videos.length };
+    });
+    setSavedVideos(videos);
+    invalidateTabList();
+    setLibraryRefreshKey((k) => k + 1);
+  }, []);
+
+  const handleCloseSearch = useCallback(() => setSearchOpen(false), []);
+  const handleSelectSearchTab = useCallback(
+    (tab: StoredTabMeta) => {
+      void loadLibraryTab(tab);
     },
-    [engine, persistSession]
+    [loadLibraryTab]
   );
 
   // Keyboard shortcuts
@@ -923,7 +1256,16 @@ export const TabPlayerApp: React.FC = () => {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [upload, openPicker, engine, handleSeek, restart, searchOpen, song, togglePlay]);
+  }, [
+    upload,
+    openPicker,
+    engine,
+    handleSeek,
+    restart,
+    searchOpen,
+    song,
+    togglePlay,
+  ]);
 
   // Global drag-and-drop
   useEffect(() => {
@@ -975,31 +1317,52 @@ export const TabPlayerApp: React.FC = () => {
     };
   }, [handleFile, upload]);
 
-  const clickActive = metronome && !videoReady;
-  const effectiveBpm = song
-    ? Math.round(
-        engine.getBaseBpmAtBeat(currentBeat) * tempoScale
-      )
-    : 120;
+  const scrubberPointerToBeat = useCallback(
+    (el: HTMLDivElement, clientX: number) => {
+      const rect = el.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const targetSec = ratio * engine.getTotalDurationSec() * tempoScaleRef.current;
+      return engine.songSecToBeat(targetSec);
+    },
+    [engine]
+  );
 
-  const currentSec = song ? engine.getCurrentTimeSec() : 0;
-  const totalSec = song ? engine.getTotalDurationSec() : 0;
-  const progressRatio =
-    totalSec > 0 ? Math.max(0, Math.min(1, currentSec / totalSec)) : 0;
+  const clickActive = metronome && !videoReady;
 
   return (
     <div className="paper-backdrop min-h-screen w-full text-fg-0">
-      {/* Paper-tooth grain layers: base texture + subtle viewport overlay */}
-      <div aria-hidden="true" className="paper-bg-tooth" />
+      {/* Paper-tooth grain layers: base backdrop + subtle tactile viewport grain */}
+      <div aria-hidden="true" className="paper-bg-stage">
+        <div className="paper-bg-tooth" />
+      </div>
       <div aria-hidden="true" className="paper-grain-overlay" />
 
-      {upload && <UploadModal initial={upload.file} accept={ACCEPTED_EXTENSIONS + ",.torotab"}
-        onClose={() => setUpload(null)} onSave={saveUpload}
-        onLocal={file => { setUpload(null); void handleFile(file); }} />}
+      {/* Slim top loading indicator during fast tab switches */}
+      {isSwitchingTab && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden bg-line/40"
+        >
+          <div className="animate-slide-bar h-full w-32 bg-amber" />
+        </div>
+      )}
 
-      {/* Naturally scrolling page content (header + centered title scroll away as you read) */}
+      {upload && (
+        <UploadModal
+          initial={upload.file}
+          accept={ACCEPTED_EXTENSIONS + ",.torotab"}
+          onClose={() => setUpload(null)}
+          onSave={saveUpload}
+          onLocal={(file) => {
+            setUpload(null);
+            void handleFile(file);
+          }}
+        />
+      )}
+
+      {/* Naturally scrolling page content */}
       <div className="relative z-10 mx-auto w-full max-w-[1280px] px-4 pt-6 pb-56 sm:pb-40 xl:pb-32 sm:px-8 sm:pt-8 lg:px-12">
-        {/* TOP NAV (scrolls away cleanly): Logo on left, Upload, Search & Load buttons on right */}
+        {/* TOP NAV */}
         <header className="flex items-center justify-between gap-4">
           <a
             href="#top"
@@ -1039,7 +1402,7 @@ export const TabPlayerApp: React.FC = () => {
               <Search className="h-4 w-4" strokeWidth={2} />
             </button>
 
-            {/* Crisp machined Load Tab button */}
+            {/* Load Tab button */}
             <button
               type="button"
               onClick={openPicker}
@@ -1062,7 +1425,7 @@ export const TabPlayerApp: React.FC = () => {
           </div>
         </header>
 
-        {/* BIG CENTERED SONG TITLE (scrolls away with the page) */}
+        {/* BIG CENTERED SONG TITLE */}
         <div className="mt-10 mb-10 text-center sm:mt-14 sm:mb-12">
           <h1
             className={`text-3xl font-semibold tracking-[-0.025em] sm:text-4xl ${
@@ -1094,7 +1457,7 @@ export const TabPlayerApp: React.FC = () => {
           </div>
         )}
 
-        {/* Main Content: Optional Fretboard + Full-Page Stacked Tab Sheet */}
+        {/* Main Content: Performance Video + Optional Fretboard + Stacked Tab Sheet */}
         {isLoading ? (
           <div className="flex min-h-[320px] flex-col items-center justify-center gap-4">
             <div className="relative h-1 w-[120px] overflow-hidden rounded-full bg-line">
@@ -1103,20 +1466,23 @@ export const TabPlayerApp: React.FC = () => {
             <span className="text-[13px] text-fg-2">Loading tablature…</span>
           </div>
         ) : song && activeTrack ? (
-          <div className="flex flex-col gap-6">
+          <div
+            className={`flex flex-col gap-6 transition-opacity duration-150 ${
+              isSwitchingTab ? "opacity-75" : "opacity-100"
+            }`}
+          >
             {savedTab && (
               <PerformancePanel
-                key={savedTab.id + ":" + imported?.revision}
-                preferredVideo={imported?.tabId === savedTab.id ? imported.videoId : undefined}
+                preferredVideo={
+                  imported?.tabId === savedTab.id ? imported.videoId : undefined
+                }
                 id={savedTab.id}
                 hasVideo={!!savedTab.videoCount}
+                initialVideos={savedVideos}
                 engine={engine}
                 onStatus={setVideoStatus}
                 onTempo={updateTempoScale}
-                onSaved={() => {
-                  setSavedTab({ ...savedTab, videoCount: 1 });
-                  setLibraryRefreshKey(k => k + 1);
-                }}
+                onSaved={handleVideoSaved}
               />
             )}
             {activeTrack.capo > 0 && (
@@ -1147,7 +1513,7 @@ export const TabPlayerApp: React.FC = () => {
                 measuresPerRow={4}
                 theme={theme}
                 onSeek={handleSeek}
-                onPlayheadUpdate={handlePlayheadUpdate}
+                onSeekPreview={handleSeekPreview}
               />
             </section>
           </div>
@@ -1184,11 +1550,14 @@ export const TabPlayerApp: React.FC = () => {
       </div>
 
       {/* =====================================================================
-          FIXED BOTTOM PLAYER DOCK (everything lives here, stuck to the bottom)
+          FIXED BOTTOM PLAYER DOCK
           ===================================================================== */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 sm:px-8 lg:px-12">
+      <div
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 sm:px-8 lg:px-12"
+        style={{ contain: "layout style" }}
+      >
         <footer
-          className={`paper-card pointer-events-auto mx-auto w-full max-w-[1280px] rounded-t-xl border border-b-0 bg-ink-1/92 px-3 py-3.5 shadow-[0_-8px_32px_rgba(0,0,0,0.45)] backdrop-blur-md transition-[border-color,box-shadow] duration-150 sm:px-4 sm:py-4 ${
+          className={`paper-card pointer-events-auto mx-auto w-full max-w-[1280px] rounded-t-xl border border-b-0 bg-ink-1/95 px-3 py-3.5 shadow-[0_-8px_32px_rgba(0,0,0,0.45)] backdrop-blur-md transition-[border-color,box-shadow] duration-150 sm:px-4 sm:py-4 ${
             isDraggingFile
               ? "border-amber/60 ring-4 ring-amber/10"
               : "border-line-2/75"
@@ -1200,7 +1569,13 @@ export const TabPlayerApp: React.FC = () => {
               type="button"
               onClick={togglePlay}
               disabled={!song || playbackPending}
-              aria-label={loadingSounds ? "Cancel playback while sounds load" : isPlaying ? "Pause" : "Play"}
+              aria-label={
+                loadingSounds
+                  ? "Cancel playback while sounds load"
+                  : isPlaying
+                    ? "Pause"
+                    : "Play"
+              }
               title={isPlaying ? "Pause (Space)" : "Play (Space)"}
               className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-amber text-ink-0 transition-[background-color,transform] duration-150 hover:bg-amber-hi active:scale-95 disabled:bg-ink-2 disabled:text-fg-3 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber focus-visible:ring-offset-2 focus-visible:ring-offset-ink-1"
             >
@@ -1219,16 +1594,27 @@ export const TabPlayerApp: React.FC = () => {
               <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
             </IconBtn>
 
-            <button type="button" aria-label="Loop song" aria-pressed={loop}
-              title="Loop song" disabled={!song}
+            <button
+              type="button"
+              aria-label="Loop song"
+              aria-pressed={loop}
+              title="Loop song"
+              disabled={!song}
               className="cursor-pointer rounded-md p-2 text-fg-1 hover:bg-fg-0/10 aria-pressed:bg-amber/15 aria-pressed:text-amber"
-              onClick={() => { engine.setLoop(!loop); setLoop(!loop); }}>
+              onClick={() => {
+                engine.setLoop(!loop);
+                setLoop(!loop);
+              }}
+            >
               <Repeat size={16} />
             </button>
             <div className="ml-1.5 hidden items-baseline gap-1.5 sm:flex">
               <span className="text-[12px] text-fg-2">Bar</span>
-              <span className="font-mono text-[13px] tabular-nums text-fg-0">
-                {song ? currentMeasureIndex + 1 : "—"}
+              <span
+                ref={barNumRef}
+                className="font-mono text-[13px] tabular-nums text-fg-0"
+              >
+                {song ? 1 : "—"}
               </span>
               {song && (
                 <span className="font-mono text-[13px] tabular-nums text-fg-2">
@@ -1239,43 +1625,76 @@ export const TabPlayerApp: React.FC = () => {
 
             <Divider className="hidden min-[1400px]:block" />
 
-            {/* Inline Progress Scrubber */}
+            {/* Inline Progress Scrubber (GPU-composited scaleX, zero React re-renders!) */}
             {song && (
               <div className="order-last flex basis-full items-center gap-3 px-1 min-[1400px]:order-none min-[1400px]:basis-auto min-[1400px]:flex-1 min-[1400px]:px-2">
-                <span className="w-10 text-right font-mono text-[12px] tabular-nums text-fg-1">
-                  {formatDuration(currentSec)}
+                <span
+                  ref={currentTimeRef}
+                  className="w-10 text-right font-mono text-[12px] tabular-nums text-fg-1"
+                >
+                  0:00
                 </span>
                 <div
+                  ref={scrubberSliderRef}
                   role="slider"
                   aria-label="Song progress"
                   aria-valuemin={0}
                   aria-valuemax={Math.round(song.totalBeats)}
-                  aria-valuenow={Math.round(currentBeat)}
+                  aria-valuenow={0}
                   tabIndex={0}
-                  onClick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const ratio = Math.max(
-                      0,
-                      Math.min(1, (e.clientX - rect.left) / rect.width)
-                    );
-                    const targetSec =
-                      ratio * engine.getTotalDurationSec() * tempoScale;
-                    handleSeek(engine.songSecToBeat(targetSec));
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return;
+                    const beat = scrubberPointerToBeat(e.currentTarget, e.clientX);
+                    scrubberDraggingRef.current = true;
+                    scrubberLastBeatRef.current = beat;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    handleSeekPreview(beat);
                   }}
-                  className="group relative h-4 flex-1 cursor-pointer focus-visible:outline-none"
+                  onPointerMove={(e) => {
+                    if (!scrubberDraggingRef.current) return;
+                    const beat = scrubberPointerToBeat(e.currentTarget, e.clientX);
+                    scrubberLastBeatRef.current = beat;
+                    handleSeekPreview(beat);
+                  }}
+                  onPointerUp={(e) => {
+                    if (!scrubberDraggingRef.current) return;
+                    scrubberDraggingRef.current = false;
+                    try {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    } catch {
+                      // ignore
+                    }
+                    handleSeek(scrubberLastBeatRef.current);
+                  }}
+                  onPointerCancel={(e) => {
+                    if (!scrubberDraggingRef.current) return;
+                    scrubberDraggingRef.current = false;
+                    try {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    } catch {
+                      // ignore
+                    }
+                    handleSeek(scrubberLastBeatRef.current);
+                  }}
+                  className="group relative h-4 flex-1 cursor-pointer touch-none focus-visible:outline-none"
                 >
                   <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-fg-0/12 transition-[height] group-hover:h-1.5" />
                   <div
-                    className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-amber transition-[height] group-hover:h-1.5"
-                    style={{ width: `${progressRatio * 100}%` }}
+                    ref={scrubberFillRef}
+                    className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 origin-left rounded-full bg-amber transition-[height] group-hover:h-1.5"
+                    style={{ transform: "scaleX(0)" }}
                   />
                   <div
+                    ref={scrubberThumbRef}
                     className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg-0 opacity-0 shadow-[0_0_0_3px_var(--color-ink-1)] transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
-                    style={{ left: `${progressRatio * 100}%` }}
+                    style={{ left: "0%" }}
                   />
                 </div>
-                <span className="w-10 font-mono text-[12px] tabular-nums text-fg-2">
-                  {formatDuration(totalSec)}
+                <span
+                  ref={totalTimeRef}
+                  className="w-10 font-mono text-[12px] tabular-nums text-fg-2"
+                >
+                  {formatDuration(engine.getTotalDurationSec())}
                 </span>
               </div>
             )}
@@ -1286,7 +1705,9 @@ export const TabPlayerApp: React.FC = () => {
             <div className="ml-auto flex items-center gap-1 min-[1400px]:ml-0">
               <IconBtn
                 small
-                onClick={() => updateTempoScale(tempoScale - (videoReady ? .25 : .05))}
+                onClick={() =>
+                  updateTempoScale(tempoScale - (videoReady ? 0.25 : 0.05))
+                }
                 label="Decrease tempo"
               >
                 −
@@ -1297,7 +1718,7 @@ export const TabPlayerApp: React.FC = () => {
                 className="studio-slider hidden w-24 md:block lg:w-28"
                 min={0.25}
                 max={1.5}
-                step={videoReady ? .25 : .05}
+                step={videoReady ? 0.25 : 0.05}
                 value={tempoScale}
                 onChange={(e) => updateTempoScale(Number(e.target.value))}
                 style={
@@ -1308,7 +1729,9 @@ export const TabPlayerApp: React.FC = () => {
               />
               <IconBtn
                 small
-                onClick={() => updateTempoScale(tempoScale + (videoReady ? .25 : .05))}
+                onClick={() =>
+                  updateTempoScale(tempoScale + (videoReady ? 0.25 : 0.05))
+                }
                 label="Increase tempo"
               >
                 +
@@ -1318,10 +1741,12 @@ export const TabPlayerApp: React.FC = () => {
                 disabled={videoReady}
                 aria-pressed={clickActive}
                 onClick={toggleMetronome}
-                title={videoReady ? "Performance tempo" :
-                  clickActive
-                    ? "Metronome on — click to turn off"
-                    : "Metronome off — click to turn on"
+                title={
+                  videoReady
+                    ? "Performance tempo"
+                    : clickActive
+                      ? "Metronome on — click to turn off"
+                      : "Metronome off — click to turn on"
                 }
                 className={`ml-0.5 flex h-7 items-baseline gap-1 rounded-md px-2 pt-[5px] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
                   clickActive
@@ -1330,11 +1755,12 @@ export const TabPlayerApp: React.FC = () => {
                 }`}
               >
                 <span
+                  ref={bpmNumRef}
                   className={`w-[3ch] text-right font-mono text-[13px] tabular-nums ${
                     clickActive ? "text-amber" : "text-fg-0"
                   }`}
                 >
-                  {effectiveBpm}
+                  {song ? Math.round(song.initialBpm * tempoScale) : 120}
                 </span>
                 <span
                   className={`text-[11px] ${
@@ -1383,50 +1809,73 @@ export const TabPlayerApp: React.FC = () => {
               </div>
             )}
 
-            {!videoReady && song && activeTrack && defaultSound && isGuitar(defaultSound) && (
-              <div className="relative">
-                <select
-                  aria-label="Guitar tone"
-                  title="Guitar tone for this part"
-                  value={tones[trackIndex] ?? ""}
-                  onChange={(e) => {
-                    const tone = (e.target.value || undefined) as GuitarTone | undefined;
-                    engine.setGuitarTone(trackIndex, tone ?? defaultSound);
-                    saveTone(song, activeTrack, tone);
-                    setTones(prev => prev.map((old, i) => i === trackIndex ? tone : old));
-                  }}
-                  className="h-8 cursor-pointer appearance-none rounded-md bg-transparent pl-2 pr-6 text-[13px] text-fg-0 hover:bg-fg-0/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
-                >
-                  <option value="" className="bg-ink-1">Auto · {TONE_LABELS[defaultSound]}</option>
-                  {Object.entries(TONE_LABELS).map(([tone, label]) => (
-                    <option key={tone} value={tone} className="bg-ink-1">{label}</option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-2" />
-              </div>
-            )}
+            {!videoReady &&
+              song &&
+              activeTrack &&
+              defaultSound &&
+              isGuitar(defaultSound) && (
+                <div className="relative">
+                  <select
+                    aria-label="Guitar tone"
+                    title="Guitar tone for this part"
+                    value={tones[trackIndex] ?? ""}
+                    onChange={(e) => {
+                      const tone = (e.target.value || undefined) as
+                        | GuitarTone
+                        | undefined;
+                      engine.setGuitarTone(trackIndex, tone ?? defaultSound);
+                      saveTone(song, activeTrack, tone);
+                      setTones((prev) =>
+                        prev.map((old, i) => (i === trackIndex ? tone : old))
+                      );
+                    }}
+                    className="h-8 cursor-pointer appearance-none rounded-md bg-transparent pl-2 pr-6 text-[13px] text-fg-0 hover:bg-fg-0/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+                  >
+                    <option value="" className="bg-ink-1">
+                      Auto · {TONE_LABELS[defaultSound]}
+                    </option>
+                    {Object.entries(TONE_LABELS).map(([tone, label]) => (
+                      <option key={tone} value={tone} className="bg-ink-1">
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-2" />
+                </div>
+              )}
 
             {!videoReady && song && song.tracks.length > 1 && (
-              <label className="flex items-center gap-2 px-2 text-xs text-fg-1" title="Volume of the other parts. Slide to zero to solo.">
-                <span className="w-11">{backing === 0 ? "Solo" : "Backing"}</span>
+              <label
+                className="flex items-center gap-2 px-2 text-xs text-fg-1"
+                title="Volume of the other parts. Slide to zero to solo."
+              >
+                <span className="w-11">
+                  {backing === 0 ? "Solo" : "Backing"}
+                </span>
                 <input
                   type="range"
                   aria-label="Backing volume"
-                  min={0} max={100} step={1}
+                  min={0}
+                  max={100}
+                  step={1}
                   value={Math.round(backing * 100)}
-                  aria-valuetext={backing === 0 ? "Solo" : Math.round(backing * 100) + "%"}
+                  aria-valuetext={
+                    backing === 0 ? "Solo" : Math.round(backing * 100) + "%"
+                  }
                   onChange={(e) => {
                     const level = Number(e.target.value) / 100;
                     setBacking(level);
                     engine.setBacking(level);
                   }}
                   className="studio-slider w-16"
-                  style={{ "--fill": backing * 100 + "%" } as React.CSSProperties}
+                  style={
+                    { "--fill": backing * 100 + "%" } as React.CSSProperties
+                  }
                 />
               </label>
             )}
 
-            {/* Custom Theme Drop-Up with visual palette previews */}
+            {/* Theme Drop-Up */}
             <ThemeDropup themeId={themeId} onSelect={setThemeId} />
 
             <Toggle
@@ -1443,8 +1892,8 @@ export const TabPlayerApp: React.FC = () => {
       {/* Tab Library Search Modal */}
       <TabSearchModal
         open={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        onSelect={(tab) => void loadLibraryTab(tab)}
+        onClose={handleCloseSearch}
+        onSelect={handleSelectSearchTab}
         activeTabId={savedTabId}
         refreshKey={libraryRefreshKey}
       />

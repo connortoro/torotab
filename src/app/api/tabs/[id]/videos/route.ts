@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { getVideos, saveVideo } from "@/lib/storage/tabStore";
 
@@ -25,5 +26,10 @@ export async function PUT(request: NextRequest, context: Context) {
   const result = await saveVideo((await context.params).id, video);
   if (!result) return new NextResponse(null, { status: 404 });
   if ("error" in result) return NextResponse.json(result, { status: 400 });
+  try {
+    revalidatePath("/");
+  } catch {
+    // Outside Next.js request context
+  }
   return NextResponse.json(result);
 }

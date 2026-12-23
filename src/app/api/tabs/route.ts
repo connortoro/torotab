@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { getStorageMode, listTabs, saveTab } from "@/lib/storage/tabStore";
 
@@ -8,10 +9,17 @@ export async function GET(request: NextRequest) {
   try {
     const q = request.nextUrl.searchParams.get("q") ?? undefined;
     const tabs = await listTabs(q);
-    return NextResponse.json({
-      tabs,
-      storage: getStorageMode(),
-    });
+    return NextResponse.json(
+      {
+        tabs,
+        storage: getStorageMode(),
+      },
+      {
+        headers: {
+          "Cache-Control": "public, max-age=15, stale-while-revalidate=60",
+        },
+      }
+    );
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to list tabs.";
@@ -41,6 +49,12 @@ export async function POST(request: NextRequest) {
       title: typeof title === "string" ? title : undefined,
       artist: typeof artist === "string" ? artist : undefined,
     });
+
+    try {
+      revalidatePath("/");
+    } catch {
+      // Outside Next.js request context (e.g. unit tests)
+    }
 
     return NextResponse.json(
       {
