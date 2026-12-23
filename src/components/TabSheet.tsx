@@ -24,7 +24,7 @@ interface TabSheetProps {
 }
 
 const GUTTER_WIDTH = 64;
-const RIGHT_PADDING = 28;
+const RIGHT_PADDING = 18;
 const ROW_HEIGHT = 204;
 const ROW_GAP = 16;
 const ROW_STRIDE = ROW_HEIGHT + ROW_GAP;

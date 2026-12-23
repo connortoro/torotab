@@ -23,55 +23,45 @@ export interface SheetRowLayout {
   endX: number;
 }
 
-interface OnsetColumn {
-  beat: number;
+interface ColumnNote {
+  stringIndex: number;
   halfWidth: number;
   rightExtra: number;
+  hasBend: boolean;
   hasLegatoIn: boolean;
 }
 
-interface MeasureSegmentSpec {
-  startBeat: number;
-  endBeat: number;
-  minWidth: number;
-  idealWidth: number;
+interface OnsetColumn {
+  beat: number;
+  halfWidth: number;
+  notes: ColumnNote[];
 }
 
 interface MeasureMetric {
   measure: TabMeasure;
   leftPad: number;
-  segments: MeasureSegmentSpec[];
   minWidth: number;
-  idealWidth: number;
-  packWidth: number;
 }
 
 const ONSET_EPSILON = 1e-4;
 const SINGLE_DIGIT_HALF_W = 9.5;
 const TWO_DIGIT_HALF_W = 11.5;
-const NOTE_GAP_PX = 5;
-const LEGATO_MIN_GAP_PX = 7;
+const NOTE_GAP_PX = 4;
+const LEGATO_MIN_GAP_PX = 6.5;
+const CROSS_STRING_MIN_PX = 6;
 const BEND_EXTRA_PX = 20;
 const BEND_RELEASE_EXTRA_PX = 28;
 const SLIDE_EXTRA_PX = 9;
+const BASE_PX_PER_BEAT = 66;
 const MIN_FONT_SCALE = 0.62;
-
-/**
- * Computes the comfortable musical width for a rhythmic interval (in beats)
- * using a sublinear engraving curve so longer durations still read as wider
- * than short subdivisions without wasting space.
- */
-function musicalDurationWidth(durationBeats: number): number {
-  const dt = Math.max(0.03125, durationBeats);
-  return 12 + 46 * Math.pow(dt, 0.58);
-}
 
 function buildMeasureMetric(
   measure: TabMeasure,
   measureNotes: TabNote[]
 ): MeasureMetric {
   const mStart = measure.startBeat;
-  const mEnd = measure.startBeat + measure.durationBeats;
+  const duration = Math.max(ONSET_EPSILON, measure.durationBeats);
+  const mEnd = mStart + duration;
 
   // Group simultaneous notes (chords) into onset columns
   const columns: OnsetColumn[] = [];
@@ -80,8 +70,9 @@ function buildMeasureMetric(
     const beat = Math.max(mStart, Math.min(mEnd - ONSET_EPSILON, n.startBeat));
     const isTwoDigit = !n.isDead && n.fret >= 10;
     const halfWidth = isTwoDigit ? TWO_DIGIT_HALF_W : SINGLE_DIGIT_HALF_W;
+    const hasBend = Boolean(n.hasBend && !n.isDead);
     let rightExtra = 0;
-    if (n.hasBend && !n.isDead) {
+    if (hasBend) {
       const needsReleaseRoom =
         n.bendType === "bendRelease" || n.bendType === "prebendRelease";
       rightExtra = Math.max(
@@ -92,41 +83,34 @@ function buildMeasureMetric(
     if (n.slideOut && !n.isDead) {
       rightExtra = Math.max(rightExtra, SLIDE_EXTRA_PX);
     }
-    const hasLegatoIn = Boolean(n.legato);
+
+    const colNote: ColumnNote = {
+      stringIndex: n.stringIndex,
+      halfWidth,
+      rightExtra,
+      hasBend,
+      hasLegatoIn: Boolean(n.legato),
+    };
 
     const last = columns[columns.length - 1];
     if (last && Math.abs(beat - last.beat) <= ONSET_EPSILON) {
       last.halfWidth = Math.max(last.halfWidth, halfWidth);
-      last.rightExtra = Math.max(last.rightExtra, rightExtra);
-      last.hasLegatoIn = last.hasLegatoIn || hasLegatoIn;
+      last.notes.push(colNote);
     } else {
       columns.push({
         beat,
         halfWidth,
-        rightExtra,
-        hasLegatoIn,
+        notes: [colNote],
       });
     }
   }
 
   // Empty (rest) measure
   if (columns.length === 0) {
-    const minWidth = 76;
-    const idealWidth = Math.max(96, 36 * measure.durationBeats);
     return {
       measure,
       leftPad: 0,
-      segments: [
-        {
-          startBeat: mStart,
-          endBeat: mEnd,
-          minWidth,
-          idealWidth,
-        },
-      ],
-      minWidth,
-      idealWidth,
-      packWidth: minWidth + 0.35 * (idealWidth - minWidth),
+      minWidth: Math.max(96, 40 * duration),
     };
   }
 
@@ -134,69 +118,94 @@ function buildMeasureMetric(
   const hasLeadingRest = firstCol.beat - mStart > ONSET_EPSILON;
   const leftPad = hasLeadingRest ? 12 : firstCol.halfWidth + 7;
 
-  const segments: MeasureSegmentSpec[] = [];
+  // Determine the constant px/beat needed so every note and articulation
+  // clears its neighbors without distorting musical time within the bar.
+  let requiredPxPerBeat = BASE_PX_PER_BEAT;
+  const requireSpan = (dtBeats: number, minPx: number) => {
+    if (dtBeats > ONSET_EPSILON && minPx > 0) {
+      const needed = minPx / dtBeats;
+      if (needed > requiredPxPerBeat) {
+        requiredPxPerBeat = needed;
+      }
+    }
+  };
 
   if (hasLeadingRest) {
-    const dt = firstCol.beat - mStart;
-    const minW = Math.max(18, firstCol.halfWidth + 8);
-    const idealW = Math.max(minW, musicalDurationWidth(dt));
-    segments.push({
-      startBeat: mStart,
-      endBeat: firstCol.beat,
-      minWidth: minW,
-      idealWidth: idealW,
-    });
+    requireSpan(firstCol.beat - mStart, firstCol.halfWidth + 6 - leftPad);
   }
 
+  // Consecutive onsets on different strings only need a slight diagonal
+  // stagger so rolled chords stay tight and immediately readable as a strum.
   for (let i = 0; i < columns.length - 1; i++) {
-    const colL = columns[i];
-    const colR = columns[i + 1];
-    const dt = Math.max(ONSET_EPSILON, colR.beat - colL.beat);
-    const gap = colR.hasLegatoIn ? LEGATO_MIN_GAP_PX : NOTE_GAP_PX;
-    const minW = colL.halfWidth + colL.rightExtra + colR.halfWidth + gap;
-    const idealW = Math.max(minW, musicalDurationWidth(dt));
-    segments.push({
-      startBeat: colL.beat,
-      endBeat: colR.beat,
-      minWidth: minW,
-      idealWidth: idealW,
-    });
+    requireSpan(columns[i + 1].beat - columns[i].beat, CROSS_STRING_MIN_PX);
   }
 
-  const lastCol = columns[columns.length - 1];
-  const trailingDt = Math.max(ONSET_EPSILON, mEnd - lastCol.beat);
-  const trailingMinW = lastCol.halfWidth + lastCol.rightExtra + 11;
-  const trailingIdealW = Math.max(
-    trailingMinW,
-    musicalDurationWidth(trailingDt)
-  );
-  segments.push({
-    startBeat: lastCol.beat,
-    endBeat: mEnd,
-    minWidth: trailingMinW,
-    idealWidth: trailingIdealW,
-  });
+  // Enforce full horizontal clearance between consecutive hits on the same
+  // string (even across interleaved cross-string notes) and above bends.
+  const lastOnString = new Map<
+    number,
+    { beat: number; halfWidth: number; rightExtra: number; hasBend: boolean }
+  >();
 
-  let segMinSum = 0;
-  let segIdealSum = 0;
-  for (let i = 0; i < segments.length; i++) {
-    segMinSum += segments[i].minWidth;
-    segIdealSum += segments[i].idealWidth;
+  for (let i = 0; i < columns.length; i++) {
+    const col = columns[i];
+
+    for (let j = 0; j < col.notes.length; j++) {
+      const note = col.notes[j];
+
+      const prevSame = lastOnString.get(note.stringIndex);
+      if (prevSame && col.beat - prevSame.beat > ONSET_EPSILON) {
+        const gap = note.hasLegatoIn ? LEGATO_MIN_GAP_PX : NOTE_GAP_PX;
+        requireSpan(
+          col.beat - prevSame.beat,
+          prevSame.halfWidth + prevSame.rightExtra + note.halfWidth + gap
+        );
+      }
+
+      // A bend arrow rises into the string directly above it
+      const prevBelow = lastOnString.get(note.stringIndex + 1);
+      if (
+        prevBelow &&
+        prevBelow.hasBend &&
+        col.beat - prevBelow.beat > ONSET_EPSILON
+      ) {
+        requireSpan(
+          col.beat - prevBelow.beat,
+          prevBelow.halfWidth +
+            prevBelow.rightExtra +
+            note.halfWidth +
+            NOTE_GAP_PX
+        );
+      }
+    }
+
+    for (let j = 0; j < col.notes.length; j++) {
+      const note = col.notes[j];
+      const existing = lastOnString.get(note.stringIndex);
+      if (existing && Math.abs(existing.beat - col.beat) <= ONSET_EPSILON) {
+        existing.halfWidth = Math.max(existing.halfWidth, note.halfWidth);
+        existing.rightExtra = Math.max(existing.rightExtra, note.rightExtra);
+        existing.hasBend = existing.hasBend || note.hasBend;
+      } else {
+        lastOnString.set(note.stringIndex, {
+          beat: col.beat,
+          halfWidth: note.halfWidth,
+          rightExtra: note.rightExtra,
+          hasBend: note.hasBend,
+        });
+      }
+    }
   }
 
-  const minWidth = leftPad + segMinSum;
-  const idealWidth = leftPad + segIdealSum;
-  // Blend min and ideal for row-packing decisions so dense bars wrap
-  // before feeling cramped, while normal bars still pack up to maxMeasuresPerRow.
-  const packWidth = minWidth + 0.35 * (idealWidth - minWidth);
+  // Keep every trailing note and bend/slide clear of the closing barline
+  for (const prev of lastOnString.values()) {
+    requireSpan(mEnd - prev.beat, prev.halfWidth + prev.rightExtra + 9);
+  }
 
   return {
     measure,
     leftPad,
-    segments,
-    minWidth,
-    idealWidth,
-    packWidth,
+    minWidth: leftPad + requiredPxPerBeat * duration,
   };
 }
 
@@ -206,66 +215,29 @@ function finalizeMeasureLayout(
   allocWidth: number,
   fontScale: number
 ): MeasureLayout {
-  const scaledLeftPad = metric.leftPad * fontScale;
-  const availSegW = Math.max(1, allocWidth - scaledLeftPad);
-  const segs = metric.segments;
-
-  let minSum = 0;
-  for (let i = 0; i < segs.length; i++) {
-    minSum += segs[i].minWidth;
-  }
-
-  const anchors: MeasureAnchor[] = [];
-  let cursorX = xStart + scaledLeftPad;
-  anchors.push({ beat: segs[0].startBeat, x: cursorX });
-
-  if (availSegW >= minSum) {
-    const extra = availSegW - minSum;
-    let totalFlex = 0;
-    const flexes = new Array<number>(segs.length);
-    for (let i = 0; i < segs.length; i++) {
-      const f =
-        Math.max(4, segs[i].idealWidth - segs[i].minWidth) +
-        0.15 * segs[i].idealWidth;
-      flexes[i] = f;
-      totalFlex += f;
-    }
-
-    for (let i = 0; i < segs.length; i++) {
-      const segW =
-        segs[i].minWidth +
-        (totalFlex > 0 ? extra * (flexes[i] / totalFlex) : 0);
-      cursorX += segW;
-      anchors.push({ beat: segs[i].endBeat, x: cursorX });
-    }
-  } else {
-    const ratio = minSum > 0 ? availSegW / minSum : 1;
-    for (let i = 0; i < segs.length; i++) {
-      cursorX += segs[i].minWidth * ratio;
-      anchors.push({ beat: segs[i].endBeat, x: cursorX });
-    }
-  }
-
-  // Pin final anchor cleanly to xStart + allocWidth to avoid floating-point drift
+  const m = metric.measure;
   const xEnd = xStart + allocWidth;
-  anchors[anchors.length - 1].x = xEnd;
+  const scaledLeftPad = metric.leftPad * fontScale;
+  const contentStart = Math.min(xEnd, xStart + scaledLeftPad);
 
   return {
-    measure: metric.measure,
+    measure: m,
     xStart,
     xEnd,
     width: allocWidth,
-    anchors,
+    anchors: [
+      { beat: m.startBeat, x: contentStart },
+      { beat: m.startBeat + m.durationBeats, x: xEnd },
+    ],
     fontScale,
   };
 }
 
 /**
- * Computes elastic, non-overlapping row & measure layouts for a track.
- * Dense measures automatically get more horizontal width (and fewer measures
- * per row when needed) so fret numbers and hammer-on/pull-off sequences never
- * overlap, while each measure provides a piecewise-linear beat <-> X mapping
- * so the playhead smoothly speeds up / slows down in exact sync with audio.
+ * Computes time-proportional, non-overlapping row & measure layouts for a track.
+ * Spacing inside each measure is strictly linear in musical time so rolled chords
+ * stay tightly staggered and the playhead moves at a steady pace within each bar;
+ * busier bars simply take more horizontal width (and fewer bars per row).
  */
 export function buildSheetLayout(
   song: TabSong,
@@ -296,30 +268,25 @@ export function buildSheetLayout(
   // Greedily pack measures into rows without exceeding laneWidth
   const grouped: MeasureMetric[][] = [];
   let current: MeasureMetric[] = [];
-  let currentPackSum = 0;
   let currentMinSum = 0;
 
   for (let i = 0; i < metrics.length; i++) {
     const m = metrics[i];
     if (current.length === 0) {
       current.push(m);
-      currentPackSum = m.packWidth;
       currentMinSum = m.minWidth;
       continue;
     }
 
     const wouldExceedCount = current.length >= maxPerRow;
-    const wouldExceedMin = currentMinSum + m.minWidth > safeLaneWidth;
-    const wouldExceedPack = currentPackSum + m.packWidth > safeLaneWidth;
+    const wouldExceedWidth = currentMinSum + m.minWidth > safeLaneWidth;
 
-    if (wouldExceedCount || wouldExceedMin || wouldExceedPack) {
+    if (wouldExceedCount || wouldExceedWidth) {
       grouped.push(current);
       current = [m];
-      currentPackSum = m.packWidth;
       currentMinSum = m.minWidth;
     } else {
       current.push(m);
-      currentPackSum += m.packWidth;
       currentMinSum += m.minWidth;
     }
   }
@@ -327,62 +294,43 @@ export function buildSheetLayout(
     grouped.push(current);
   }
 
-  // Justify each row and build MeasureLayouts
+  // Justify each row proportionally to each measure's required width
   const rows: SheetRowLayout[] = [];
   for (let rIdx = 0; rIdx < grouped.length; rIdx++) {
     const rowMetrics = grouped[rIdx];
     const isLastRow = rIdx === grouped.length - 1;
 
     let minSum = 0;
-    let idealSum = 0;
     for (let i = 0; i < rowMetrics.length; i++) {
       minSum += rowMetrics[i].minWidth;
-      idealSum += rowMetrics[i].idealWidth;
     }
 
     // Avoid awkwardly stretching a sparse final row across the entire width
     let targetRowWidth = safeLaneWidth;
-    if (isLastRow && rowMetrics.length < maxPerRow && idealSum < safeLaneWidth) {
+    if (isLastRow && rowMetrics.length < maxPerRow && minSum < safeLaneWidth) {
       const proportionalFloor = safeLaneWidth * (rowMetrics.length / maxPerRow);
       targetRowWidth = Math.min(
         safeLaneWidth,
-        Math.max(idealSum, proportionalFloor)
+        Math.max(minSum, proportionalFloor)
       );
     }
 
+    const ratio = minSum > 0 ? targetRowWidth / minSum : 1;
+    const fontScale =
+      targetRowWidth >= minSum
+        ? 1.0
+        : Math.max(MIN_FONT_SCALE, targetRowWidth / minSum);
+
     const measures: MeasureLayout[] = [];
     let cursorX = laneLeft;
-
-    if (targetRowWidth >= minSum) {
-      const extra = targetRowWidth - minSum;
-      let totalFlex = 0;
-      const flexes = new Array<number>(rowMetrics.length);
-      for (let i = 0; i < rowMetrics.length; i++) {
-        const f =
-          Math.max(12, rowMetrics[i].idealWidth - rowMetrics[i].minWidth) +
-          0.2 * rowMetrics[i].idealWidth;
-        flexes[i] = f;
-        totalFlex += f;
-      }
-
-      for (let i = 0; i < rowMetrics.length; i++) {
-        const allocW =
-          rowMetrics[i].minWidth +
-          (totalFlex > 0 ? extra * (flexes[i] / totalFlex) : 0);
-        const ml = finalizeMeasureLayout(rowMetrics[i], cursorX, allocW, 1.0);
-        measures.push(ml);
-        cursorX = ml.xEnd;
-      }
-    } else {
-      // Single ultra-dense measure on a narrow screen: gracefully scale font
-      const scale = Math.max(MIN_FONT_SCALE, targetRowWidth / minSum);
-      const ratio = targetRowWidth / minSum;
-      for (let i = 0; i < rowMetrics.length; i++) {
-        const allocW = rowMetrics[i].minWidth * ratio;
-        const ml = finalizeMeasureLayout(rowMetrics[i], cursorX, allocW, scale);
-        measures.push(ml);
-        cursorX = ml.xEnd;
-      }
+    for (let i = 0; i < rowMetrics.length; i++) {
+      const isLastInRow = i === rowMetrics.length - 1;
+      const allocW = isLastInRow
+        ? Math.max(1, laneLeft + targetRowWidth - cursorX)
+        : rowMetrics[i].minWidth * ratio;
+      const ml = finalizeMeasureLayout(rowMetrics[i], cursorX, allocW, fontScale);
+      measures.push(ml);
+      cursorX = ml.xEnd;
     }
 
     const firstM = measures[0].measure;

@@ -1366,7 +1366,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
       )}
 
       {/* Naturally scrolling page content */}
-      <div className="relative z-10 mx-auto w-full max-w-[1280px] px-4 pt-6 pb-56 sm:pb-40 xl:pb-32 sm:px-8 sm:pt-8 lg:px-12">
+      <div className="relative z-10 mx-auto w-full max-w-[1680px] px-3 pt-6 pb-56 sm:pb-40 xl:pb-32 sm:px-5 sm:pt-8 lg:px-6">
         {/* TOP NAV */}
         <header className="flex items-center justify-between gap-4">
           <a
@@ -1562,11 +1562,11 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
           FIXED BOTTOM PLAYER DOCK
           ===================================================================== */}
       <div
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 sm:px-8 lg:px-12"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 sm:px-5 lg:px-6"
         style={{ contain: "layout style" }}
       >
         <footer
-          className={`paper-card pointer-events-auto mx-auto w-full max-w-[1280px] rounded-t-xl border border-b-0 bg-ink-1/95 px-3 py-3.5 shadow-[0_-8px_32px_rgba(0,0,0,0.45)] backdrop-blur-md transition-[border-color,box-shadow] duration-150 sm:px-4 sm:py-4 ${
+          className={`paper-card pointer-events-auto mx-auto w-full max-w-[1680px] rounded-t-xl border border-b-0 bg-ink-1/95 px-3 py-3.5 shadow-[0_-8px_32px_rgba(0,0,0,0.45)] backdrop-blur-md transition-[border-color,box-shadow] duration-150 sm:px-4 sm:py-4 ${
             isDraggingFile
               ? "border-amber/60 ring-4 ring-amber/10"
               : "border-line-2/75"
