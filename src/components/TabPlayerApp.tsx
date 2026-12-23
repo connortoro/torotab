@@ -8,7 +8,6 @@ import {
   FolderOpen,
   Loader2,
   RotateCcw,
-  Repeat,
   Search,
 } from "lucide-react";
 import { DEFAULT_BACKING, TabPlaybackEngine } from "@/lib/audio/playbackEngine";
@@ -109,6 +108,25 @@ const PauseGlyph: React.FC = () => (
   <svg width="10" height="12" viewBox="0 0 12 14" aria-hidden="true">
     <rect x="0" y="0" width="4" height="14" rx="1" fill="currentColor" />
     <rect x="8" y="0" width="4" height="14" rx="1" fill="currentColor" />
+  </svg>
+);
+
+const MetronomeGlyph: React.FC = () => (
+  <svg
+    width="15"
+    height="15"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.75"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M5.5 20h13L15 4H9L5.5 20Z" />
+    <path d="M8 15.5h8" />
+    <path d="M12 15.5 17 6.5" />
+    <circle cx="15.2" cy="9.7" r="1.5" fill="currentColor" stroke="none" />
   </svg>
 );
 
@@ -353,7 +371,6 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
     () => (initialBundle?.videos?.length ? "loading" : "off")
   );
   const videoReady = videoStatus === "ready";
-  const [loop, setLoop] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [loadingSounds, setLoadingSounds] = useState(false);
 
@@ -394,14 +411,12 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [libraryRefreshKey, setLibraryRefreshKey] = useState(0);
 
-  // Direct DOM refs for 0-re-render playback progress / bar / time / BPM updates
-  const barNumRef = useRef<HTMLSpanElement | null>(null);
+  // Direct DOM refs for 0-re-render playback progress / time updates
   const currentTimeRef = useRef<HTMLSpanElement | null>(null);
   const totalTimeRef = useRef<HTMLSpanElement | null>(null);
   const scrubberFillRef = useRef<HTMLDivElement | null>(null);
   const scrubberThumbRef = useRef<HTMLDivElement | null>(null);
   const scrubberSliderRef = useRef<HTMLDivElement | null>(null);
-  const bpmNumRef = useRef<HTMLSpanElement | null>(null);
   const scrubberDraggingRef = useRef(false);
   const scrubberLastBeatRef = useRef(0);
 
@@ -443,10 +458,8 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
   useEffect(() => {
     let rafId = 0;
     let disposed = false;
-    let lastBar = "";
     let lastCur = "";
     let lastTot = "";
-    let lastBpm = "";
     let lastAriaBeat = -1;
     let lastPlaying = engine.getIsPlaying();
 
@@ -461,16 +474,9 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
       }
 
       const beat = engine.getCurrentBeat();
-      const measureIdx = engine.getMeasureAtBeat(beat);
       const curSec = engine.getCurrentTimeSec();
       const totSec = engine.getTotalDurationSec();
       const ratio = totSec > 0 ? Math.max(0, Math.min(1, curSec / totSec)) : 0;
-
-      const barText = song ? String(measureIdx + 1) : "—";
-      if (barNumRef.current && barText !== lastBar) {
-        lastBar = barText;
-        barNumRef.current.textContent = barText;
-      }
 
       const curText = formatDuration(curSec);
       if (currentTimeRef.current && curText !== lastCur) {
@@ -498,14 +504,6 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
           "aria-valuenow",
           String(roundedBeat)
         );
-      }
-
-      const bpmText = song
-        ? String(Math.round(engine.getBaseBpmAtBeat(beat) * engine.getTempoScale()))
-        : "120";
-      if (bpmNumRef.current && bpmText !== lastBpm) {
-        lastBpm = bpmText;
-        bpmNumRef.current.textContent = bpmText;
       }
 
       if (playing) {
@@ -623,7 +621,6 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
 
       engine.loadSong(loaded, validTrack);
       engine.setLoop(false);
-      setLoop(false);
       setVideoStatus(options?.hasIncomingVideo ? "loading" : "off");
       setTones(
         loaded.tracks.map((track, i) => {
@@ -1163,12 +1160,20 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
   );
 
   const updateTempoScale = useCallback(
-    (next: number) => {
+    (next: number, options?: { fromPlayer?: boolean }) => {
       const clamped =
         Math.round(Math.max(0.25, Math.min(1.5, next)) * 100) / 100;
+      const sameValue =
+        clamped === tempoScaleRef.current &&
+        Math.abs(engine.getTempoScale() - clamped) < 1e-4;
+      const needsPlayerCorrection =
+        Boolean(options?.fromPlayer) && Math.abs(clamped - next) > 1e-4;
+      if (sameValue && !needsPlayerCorrection) return;
       tempoScaleRef.current = clamped;
       setTempoScale(clamped);
-      engine.setTempoScale(clamped);
+      engine.setTempoScale(clamped, {
+        fromPlayer: Boolean(options?.fromPlayer) && !needsPlayerCorrection,
+      });
       persistSession({ tempoScale: clamped });
     },
     [engine, persistSession]
@@ -1594,35 +1599,6 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
               <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
             </IconBtn>
 
-            <button
-              type="button"
-              aria-label="Loop song"
-              aria-pressed={loop}
-              title="Loop song"
-              disabled={!song}
-              className="cursor-pointer rounded-md p-2 text-fg-1 hover:bg-fg-0/10 aria-pressed:bg-amber/15 aria-pressed:text-amber"
-              onClick={() => {
-                engine.setLoop(!loop);
-                setLoop(!loop);
-              }}
-            >
-              <Repeat size={16} />
-            </button>
-            <div className="ml-1.5 hidden items-baseline gap-1.5 sm:flex">
-              <span className="text-[12px] text-fg-2">Bar</span>
-              <span
-                ref={barNumRef}
-                className="font-mono text-[13px] tabular-nums text-fg-0"
-              >
-                {song ? 1 : "—"}
-              </span>
-              {song && (
-                <span className="font-mono text-[13px] tabular-nums text-fg-2">
-                  /{song.measures.length}
-                </span>
-              )}
-            </div>
-
             <Divider className="hidden min-[1400px]:block" />
 
             {/* Inline Progress Scrubber (GPU-composited scaleX, zero React re-renders!) */}
@@ -1702,84 +1678,72 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
             <Divider className="hidden min-[1400px]:block" />
 
             {/* Tempo */}
-            <div className="ml-auto flex items-center gap-1 min-[1400px]:ml-0">
-              <IconBtn
-                small
-                onClick={() =>
-                  updateTempoScale(tempoScale - (videoReady ? 0.25 : 0.05))
-                }
-                label="Decrease tempo"
-              >
-                −
-              </IconBtn>
+            <div className="ml-auto flex shrink-0 items-center gap-2 px-1 min-[1400px]:ml-0">
+              <div className="flex shrink-0 items-center">
+                <button
+                  type="button"
+                  disabled={videoReady}
+                  aria-label={videoReady ? "Tempo" : "Toggle metronome"}
+                  aria-pressed={!videoReady ? clickActive : undefined}
+                  onClick={toggleMetronome}
+                  title={
+                    videoReady
+                      ? "Tempo"
+                      : clickActive
+                        ? "Metronome on — click to turn off"
+                        : "Metronome off — click to turn on"
+                  }
+                  className={`grid h-7 w-7 shrink-0 place-items-center rounded-md transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
+                    videoReady
+                      ? "cursor-default text-fg-2"
+                      : clickActive
+                        ? "cursor-pointer bg-amber/15 text-amber ring-1 ring-inset ring-amber/35 hover:bg-amber/20"
+                        : "cursor-pointer text-fg-2 hover:bg-fg-0/[0.06] hover:text-fg-0"
+                  }`}
+                >
+                  <MetronomeGlyph />
+                </button>
+                <button
+                  type="button"
+                  disabled={tempoScale === 1}
+                  onClick={() => updateTempoScale(1)}
+                  title={
+                    tempoScale === 1
+                      ? "Tempo 100%"
+                      : "Click to reset tempo to 100%"
+                  }
+                  aria-label={
+                    tempoScale === 1
+                      ? "Tempo 100%"
+                      : `Tempo ${Math.round(tempoScale * 100)}%, click to reset to 100%`
+                  }
+                  className={`flex h-7 w-10 shrink-0 items-center justify-center rounded-md font-mono text-[12px] tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
+                    tempoScale === 1
+                      ? "cursor-default text-fg-1"
+                      : "cursor-pointer text-accent-2 hover:bg-fg-0/[0.06]"
+                  }`}
+                >
+                  {Math.round(tempoScale * 100)}%
+                </button>
+              </div>
               <input
                 type="range"
                 aria-label="Tempo speed"
-                className="studio-slider hidden w-24 md:block lg:w-28"
-                min={0.25}
-                max={1.5}
-                step={videoReady ? 0.25 : 0.05}
-                value={tempoScale}
-                onChange={(e) => updateTempoScale(Number(e.target.value))}
+                className="studio-slider w-20 shrink-0 sm:w-24"
+                min={25}
+                max={150}
+                step={videoReady ? 25 : 5}
+                value={Math.round(tempoScale * 100)}
+                aria-valuetext={`${Math.round(tempoScale * 100)}%`}
+                onChange={(e) =>
+                  updateTempoScale(Number(e.target.value) / 100)
+                }
                 style={
                   {
                     "--fill": `${((tempoScale - 0.25) / 1.25) * 100}%`,
                   } as React.CSSProperties
                 }
               />
-              <IconBtn
-                small
-                onClick={() =>
-                  updateTempoScale(tempoScale + (videoReady ? 0.25 : 0.05))
-                }
-                label="Increase tempo"
-              >
-                +
-              </IconBtn>
-              <button
-                type="button"
-                disabled={videoReady}
-                aria-pressed={clickActive}
-                onClick={toggleMetronome}
-                title={
-                  videoReady
-                    ? "Performance tempo"
-                    : clickActive
-                      ? "Metronome on — click to turn off"
-                      : "Metronome off — click to turn on"
-                }
-                className={`ml-0.5 flex h-7 items-baseline gap-1 rounded-md px-2 pt-[5px] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
-                  clickActive
-                    ? "bg-amber/15 text-amber ring-1 ring-inset ring-amber/35 hover:bg-amber/20"
-                    : "text-fg-0 hover:bg-fg-0/[0.06]"
-                }`}
-              >
-                <span
-                  ref={bpmNumRef}
-                  className={`w-[3ch] text-right font-mono text-[13px] tabular-nums ${
-                    clickActive ? "text-amber" : "text-fg-0"
-                  }`}
-                >
-                  {song ? Math.round(song.initialBpm * tempoScale) : 120}
-                </span>
-                <span
-                  className={`text-[11px] ${
-                    clickActive ? "text-amber/80" : "text-fg-2"
-                  }`}
-                >
-                  BPM
-                </span>
-              </button>
-              {tempoScale !== 1 && (
-                <button
-                  type="button"
-                  onClick={() => updateTempoScale(1)}
-                  title="Click to reset tempo to 100%"
-                  className="flex h-7 items-center rounded-md px-1.5 font-mono text-[11px] text-accent-2 transition-colors duration-150 hover:bg-fg-0/[0.06] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
-                >
-                  {Math.round(tempoScale * 100)}%
-                </button>
-              )}
             </div>
 
             <Divider />

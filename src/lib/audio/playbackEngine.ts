@@ -60,6 +60,7 @@ export class TabPlaybackEngine {
   private player: PerformancePlayer | null = null;
   private offset = 0;
   private pendingSeek: { seconds: number; until: number } | null = null;
+  private pendingRate: { rate: number; until: number } | null = null;
   private deferredCueSec: number | null = null;
   private deferredCueTimer: number | null = null;
   private lastVideoSeekAt = 0;
@@ -123,6 +124,7 @@ export class TabPlaybackEngine {
     this.clearSeekTimers();
     this.player = null;
     this.pendingSeek = null;
+    this.pendingRate = null;
     this.lastVideoRawTime = -1;
     this.lastVideoSampleAt = 0;
     this.offset = 0;
@@ -168,6 +170,7 @@ export class TabPlaybackEngine {
     this.clearSeekTimers();
     this.player = player;
     this.pendingSeek = null;
+    this.pendingRate = null;
     this.lastVideoRawTime = -1;
     this.lastVideoSampleAt = 0;
     this.offset = points[0]?.seconds ?? 0;
@@ -200,8 +203,34 @@ export class TabPlaybackEngine {
     }
     this.totalSongSec = this.segments.at(-1)?.endSec ?? 0;
     this.seek(beat);
-    player?.setPlaybackRate(this.tempoScale);
+    this.pushPlayerRate(this.tempoScale);
     this.notify();
+  }
+
+  private pushPlayerRate(rate: number) {
+    if (!this.player) return;
+    this.pendingRate = { rate, until: performance.now() + 800 };
+    this.player.setPlaybackRate(rate);
+  }
+
+  /**
+   * Filters asynchronous playback-rate echoes from embedded video players
+   * (e.g. YouTube iframe postMessage lag while dragging the tempo slider)
+   * while still accepting genuine user-initiated rate changes from the player UI.
+   */
+  public acceptPlayerRate(rate: number): boolean {
+    if (!this.player || !Number.isFinite(rate)) return false;
+    if (this.pendingRate) {
+      if (Math.abs(rate - this.pendingRate.rate) < 1e-4) {
+        this.pendingRate = null;
+        return false;
+      }
+      if (performance.now() < this.pendingRate.until) {
+        return false;
+      }
+      this.pendingRate = null;
+    }
+    return Math.abs(rate - this.tempoScale) > 1e-4;
   }
 
   private readVideoTime() {
@@ -383,10 +412,12 @@ export class TabPlaybackEngine {
     this.loopEnabled = enabled;
   }
 
-  public setTempoScale(scale: number) {
+  public setTempoScale(scale: number, options?: { fromPlayer?: boolean }) {
     const clamped = Math.max(0.25, Math.min(2.0, scale));
     if (this.player) {
-      this.player.setPlaybackRate(clamped);
+      if (!options?.fromPlayer || Math.abs(clamped - scale) > 1e-4) {
+        this.pushPlayerRate(clamped);
+      }
     } else if (this.isPlaying) {
       this.anchorSongSec = this.getCurrentSongSec();
       this.anchorAudioTime = this.synth.currentTime;
@@ -555,7 +586,7 @@ export class TabPlaybackEngine {
       this.lastVideoSampleAt = 0;
       this.isPlaying = true;
       this.player.playVideo();
-      this.player.setPlaybackRate(this.tempoScale);
+      this.pushPlayerRate(this.tempoScale);
       this.watchVideo();
       this.notify();
       return;

@@ -353,3 +353,42 @@ test("interactive video seeks avoid cueVideoById storms, update playhead immedia
   assert.ok(Number.isFinite(bpm) && bpm > 0);
   unsub();
 });
+
+test("video playback-rate echoes during rapid slider drags are ignored while player-initiated changes sync without looping", t => {
+  const sentRates = [];
+  const player = {
+    getPlayerState: () => 2,
+    getVideoData: () => ({ video_id: video.videoId }),
+    cueVideoById() {},
+    seekTo() {},
+    getCurrentTime: () => video.points[0].seconds,
+    setPlaybackRate(rate) { sentRates.push(rate); },
+    playVideo() {},
+    pauseVideo() {},
+  };
+  const engine = new TabPlaybackEngine();
+  t.after(() => engine.destroy());
+
+  engine.loadSong(example);
+  engine.setPerformance(video.points, player);
+  sentRates.length = 0;
+
+  // Simulate dragging the tempo slider rapidly across steps
+  engine.setTempoScale(0.75);
+  engine.setTempoScale(0.5);
+  engine.setTempoScale(0.25);
+  assert.deepEqual(sentRates, [0.75, 0.5, 0.25]);
+
+  // Stale async onPlaybackRateChange events from earlier steps must be ignored
+  assert.equal(engine.acceptPlayerRate(0.75), false);
+  assert.equal(engine.acceptPlayerRate(0.5), false);
+  // Final acknowledgement clears pending state without re-triggering
+  assert.equal(engine.acceptPlayerRate(0.25), false);
+  assert.equal(engine.getTempoScale(), 0.25);
+
+  // Genuine user change from the player UI is accepted and synced without echoing back
+  assert.equal(engine.acceptPlayerRate(1.25), true);
+  engine.setTempoScale(1.25, { fromPlayer: true });
+  assert.equal(engine.getTempoScale(), 1.25);
+  assert.deepEqual(sentRates, [0.75, 0.5, 0.25]);
+});

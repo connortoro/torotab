@@ -8,6 +8,8 @@ import { YouTubePlayer, preloadYouTubeApi } from "./YouTubePlayer";
 const button =
   "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 hover:bg-fg-0/10 disabled:opacity-40";
 const field = "min-w-0 rounded-md border border-line bg-ink-1 px-2 py-1.5 text-fg-0";
+const MIN_VIDEO_HEIGHT = 140;
+const DEFAULT_VIDEO_HEIGHT = 200;
 
 interface Props {
   id: string;
@@ -16,7 +18,7 @@ interface Props {
   preferredVideo?: string;
   engine: TabPlaybackEngine;
   onStatus: (status: "loading" | "ready" | "off") => void;
-  onTempo: (rate: number) => void;
+  onTempo: (rate: number, options?: { fromPlayer?: boolean }) => void;
   onSaved: (videos: PerformanceVideo[]) => void;
 }
 
@@ -40,8 +42,8 @@ export const PerformancePanel = React.memo(function PerformancePanel({
   });
   const [collapsed, setCollapsed] = useState(false);
   const [height, setHeight] = useState<number | null>(null);
-  const [maxHeight, setMaxHeight] = useState(200);
-  const [defaultHeight, setDefaultHeight] = useState(200);
+  const [maxHeight, setMaxHeight] = useState(DEFAULT_VIDEO_HEIGHT);
+  const [defaultHeight, setDefaultHeight] = useState(DEFAULT_VIDEO_HEIGHT);
   const [isResizing, setIsResizing] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
   const drag = useRef<{ y: number; height: number } | null>(null);
@@ -94,8 +96,9 @@ export const PerformancePanel = React.memo(function PerformancePanel({
           void preloadYouTubeApi();
         }
         if (sameVideo && player.current) {
+          const quantized = Math.max(0.25, Math.min(1.5, Math.round(engine.getTempoScale() * 4) / 4));
+          if (quantized !== engine.getTempoScale()) onTempo(quantized);
           engine.setPerformance(nextVid.points, player.current);
-          onTempo(Math.round(engine.getTempoScale() * 4) / 4);
           onStatus("ready");
         } else {
           onStatus("loading");
@@ -165,8 +168,10 @@ export const PerformancePanel = React.memo(function PerformancePanel({
       const limit = video?.videoId.startsWith("instagram:")
         ? window.innerHeight * 0.56
         : Math.min((el.clientWidth * 9) / 16, window.innerHeight * 0.56);
-      setMaxHeight(Math.max(200, Math.floor(limit)));
-      setDefaultHeight(Math.round(window.innerHeight * 0.42));
+      setMaxHeight(Math.max(MIN_VIDEO_HEIGHT, Math.floor(limit)));
+      setDefaultHeight(
+        Math.min(DEFAULT_VIDEO_HEIGHT, Math.round(window.innerHeight * 0.22))
+      );
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -179,7 +184,8 @@ export const PerformancePanel = React.memo(function PerformancePanel({
   }, [video, collapsed]);
 
   const clampHeight = useCallback(
-    (value: number) => Math.max(200, Math.min(maxHeight, Math.round(value))),
+    (value: number) =>
+      Math.max(MIN_VIDEO_HEIGHT, Math.min(maxHeight, Math.round(value))),
     [maxHeight]
   );
   const videoHeight = clampHeight(height ?? defaultHeight);
@@ -192,8 +198,9 @@ export const PerformancePanel = React.memo(function PerformancePanel({
       player.current = p;
       const currentVideo = activeVideoRef.current;
       if (!p || !currentVideo) return;
+      const quantized = Math.max(0.25, Math.min(1.5, Math.round(engine.getTempoScale() * 4) / 4));
+      if (quantized !== engine.getTempoScale()) onTempo(quantized);
       engine.setPerformance(currentVideo.points, p);
-      onTempo(Math.round(engine.getTempoScale() * 4) / 4);
       onStatus("ready");
       setError("");
     },
@@ -217,7 +224,9 @@ export const PerformancePanel = React.memo(function PerformancePanel({
 
   const handlePlayerRate = useCallback(
     (rate: number) => {
-      if (rate !== engine.getTempoScale()) onTempo(rate);
+      if (engine.acceptPlayerRate(rate)) {
+        onTempo(rate, { fromPlayer: true });
+      }
     },
     [engine, onTempo]
   );
@@ -389,12 +398,12 @@ export const PerformancePanel = React.memo(function PerformancePanel({
             ))}
           </select>
         )}
-        {!collapsed && maxHeight > 200 && (
+        {!collapsed && maxHeight > MIN_VIDEO_HEIGHT && (
           <div
             role="separator"
             aria-label="Resize video"
             aria-orientation="horizontal"
-            aria-valuemin={200}
+            aria-valuemin={MIN_VIDEO_HEIGHT}
             aria-valuemax={maxHeight}
             aria-valuenow={videoHeight}
             aria-valuetext={`${videoHeight} pixels high`}
@@ -419,7 +428,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
             onKeyDown={(e) => {
               if (e.key === "ArrowUp") setHeight(clampHeight(videoHeight - 16));
               else if (e.key === "ArrowDown") setHeight(clampHeight(videoHeight + 16));
-              else if (e.key === "Home") setHeight(200);
+              else if (e.key === "Home") setHeight(MIN_VIDEO_HEIGHT);
               else if (e.key === "End") setHeight(maxHeight);
               else return;
               e.preventDefault();
