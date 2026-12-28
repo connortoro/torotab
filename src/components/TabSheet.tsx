@@ -12,6 +12,16 @@ import {
 } from "@/lib/tab/layout";
 import { BendType, TabChord, TabNote, TabSong, TabTrack } from "@/lib/tab/types";
 import { FRET_FONT, loadCanvasFonts, TabTheme, ThemeId } from "@/lib/theme";
+import {
+  drawSpindle,
+  drawScrollShadow,
+  makeVellum,
+  shadeScroll,
+  traceScroll,
+  SCROLL_BLEED,
+  SCROLL_MARGIN,
+  SCROLL_GAP,
+} from "./scrollEnds";
 
 interface TabSheetProps {
   song: TabSong;
@@ -28,7 +38,6 @@ const GUTTER_WIDTH = 64;
 const RIGHT_PADDING = 18;
 const ROW_HEIGHT = 204;
 const ROW_GAP = 16;
-const ROW_STRIDE = ROW_HEIGHT + ROW_GAP;
 const TOP_CANVAS_PAD = 12;
 const BOTTOM_CANVAS_PAD = 24;
 
@@ -148,7 +157,7 @@ function drawBendNotation(
   ny: number,
   pillW: number,
   rowY: number,
-  rowBg: string,
+  rowBg: string | CanvasPattern,
   fontScale: number,
   color: string,
   sansFont: string
@@ -268,6 +277,8 @@ interface DrawRowParams {
   tuningNames: string[];
   measureHasNotes: Set<number>;
   themeId: ThemeId;
+  vellum: ReturnType<typeof makeVellum>;
+  spindle: HTMLImageElement | null;
   c: TabTheme["canvas"];
   monoFont: string;
   sansFont: string;
@@ -301,13 +312,29 @@ function drawRow(p: DrawRowParams) {
   const folio = themeId === "folio";
   const pulse = themeId === "pulse";
   const dusk = themeId === "dusk";
-  const rowRadius = folio || dusk ? 16 : pulse ? 5 : 10;
+  const rowRadius = dusk ? 16 : pulse ? 5 : 10;
   const noteRadius = pulse ? 0 : dusk || folio ? 12 : 3;
 
-  // Clip row contents to rounded sheet card
+  const bleed = folio ? SCROLL_BLEED : 0;
+  const paperTop = rowY - bleed;
+  const paperHeight = ROW_HEIGHT + 2 * bleed;
+  const traceRow = () => {
+    if (folio) traceScroll(ctx, rowY, width, ROW_HEIGHT);
+    else drawRoundedRect(ctx, 0.5, rowY + 0.5, width - 1, ROW_HEIGHT - 1, rowRadius);
+  };
   ctx.save();
-  drawRoundedRect(ctx, 0.5, rowY + 0.5, width - 1, ROW_HEIGHT - 1, rowRadius);
-  ctx.fillStyle = isActiveRow ? c.rowActiveBg : c.rowBg;
+  if (folio) {
+    drawScrollShadow(ctx, rowY, width, ROW_HEIGHT);
+    drawSpindle(ctx, p.spindle, rowY, width, ROW_HEIGHT, "left");
+  }
+  traceRow();
+  const grain = p.vellum?.pattern;
+  if (grain && p.vellum) {
+    // The grain follows the row when switching between live and cached drawing.
+    grain.setTransform(new DOMMatrix().translate(0, rowY - row.rowIndex * (ROW_HEIGHT + SCROLL_GAP)).scale(p.vellum.scale));
+  }
+  const paper = grain ?? (isActiveRow ? c.rowActiveBg : c.rowBg);
+  ctx.fillStyle = paper;
   ctx.fill();
   ctx.clip();
 
@@ -321,7 +348,7 @@ function drawRow(p: DrawRowParams) {
         playheadBeat < m.startBeat + m.durationBeats
       ) {
         ctx.fillStyle = c.activeMeasureBg;
-        ctx.fillRect(ml.xStart, rowY, ml.xEnd - ml.xStart, ROW_HEIGHT);
+        ctx.fillRect(ml.xStart, paperTop, ml.xEnd - ml.xStart, paperHeight);
         break;
       }
     }
@@ -335,20 +362,24 @@ function drawRow(p: DrawRowParams) {
   const beatToX = (b: number) => rowBeatToX(row, b);
 
   // 1. Left Tuning Gutter
+  const tuningX = GUTTER_WIDTH / 2 + (folio ? 9 : 0);
   ctx.fillStyle = isActiveRow ? c.gutterActiveBg : c.gutterBg;
-  ctx.fillRect(0, rowY, GUTTER_WIDTH, ROW_HEIGHT);
+  if (grain) ctx.globalAlpha = 0.24;
+  ctx.fillRect(0, paperTop, GUTTER_WIDTH, paperHeight);
+  if (grain) ctx.globalAlpha = 1;
+
+  if (folio) shadeScroll(ctx, rowY, width, ROW_HEIGHT);
 
   if (isActiveRow) {
     ctx.fillStyle = c.accent;
     if (folio) {
       // A short ribbon marks the current staff.
-      const center = GUTTER_WIDTH / 2;
       ctx.beginPath();
-      ctx.moveTo(center - 20, rowY);
-      ctx.lineTo(center + 20, rowY);
-      ctx.lineTo(center + 20, rowY + 32);
-      ctx.lineTo(center, rowY + 27);
-      ctx.lineTo(center - 20, rowY + 32);
+      ctx.moveTo(tuningX - 19, paperTop);
+      ctx.lineTo(tuningX + 19, paperTop);
+      ctx.lineTo(tuningX + 19, rowY + 31);
+      ctx.lineTo(tuningX, rowY + 27);
+      ctx.lineTo(tuningX - 19, rowY + 31);
       ctx.closePath();
       ctx.fill();
     } else {
@@ -359,15 +390,15 @@ function drawRow(p: DrawRowParams) {
   ctx.strokeStyle = c.gutterBorder;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(GUTTER_WIDTH - 0.5, rowY);
-  ctx.lineTo(GUTTER_WIDTH - 0.5, rowY + ROW_HEIGHT);
+  ctx.moveTo(GUTTER_WIDTH - 0.5, paperTop);
+  ctx.lineTo(GUTTER_WIDTH - 0.5, paperTop + paperHeight);
   ctx.stroke();
 
   ctx.font = folio ? '700 16px Almendra, serif' : `600 11px ${monoFont}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = !isActiveRow ? c.barNum : folio ? c.rowActiveBg : c.accent;
-  ctx.fillText(folio ? "Tab." : "TAB", GUTTER_WIDTH / 2, rowY + (folio ? 15 : 18));
+  ctx.fillText(folio ? "Tab." : "TAB", tuningX, rowY + 18);
 
   const tuningTextColor = isActiveRow ? c.tuningActiveText : c.tuningText;
   for (let s = 0; s < numStrings; s++) {
@@ -379,14 +410,14 @@ function drawRow(p: DrawRowParams) {
     if (accidental) {
       ctx.font = `500 13px ${sansFont}`;
       ctx.fillStyle = tuningTextColor;
-      ctx.fillText(baseNote, GUTTER_WIDTH / 2 - 4, sy + 0.5);
+      ctx.fillText(baseNote, tuningX - 4, sy + 0.5);
       ctx.font = `500 10px ${sansFont}`;
       ctx.fillStyle = c.tuningAccidental;
-      ctx.fillText(accidental, GUTTER_WIDTH / 2 + 5, sy + 1);
+      ctx.fillText(accidental, tuningX + 5, sy + 1);
     } else {
       ctx.font = `500 13px ${sansFont}`;
       ctx.fillStyle = tuningTextColor;
-      ctx.fillText(baseNote, GUTTER_WIDTH / 2, sy + 0.5);
+      ctx.fillText(baseNote, tuningX, sy + 0.5);
     }
   }
 
@@ -664,9 +695,10 @@ function drawRow(p: DrawRowParams) {
     } else if (pulse) {
       ctx.rect(playheadX - 4, rowY, 8, 5);
     } else {
-      ctx.moveTo(playheadX - 5, rowY + 1);
-      ctx.lineTo(playheadX + 5, rowY + 1);
-      ctx.lineTo(playheadX, rowY + 7.5);
+      const markerTop = rowY + (folio ? 4 : 1);
+      ctx.moveTo(playheadX - 5, markerTop);
+      ctx.lineTo(playheadX + 5, markerTop);
+      ctx.lineTo(playheadX, markerTop + 6.5);
     }
     ctx.closePath();
     ctx.fill();
@@ -675,7 +707,6 @@ function drawRow(p: DrawRowParams) {
   // 7. Pass B: Fret Numbers & Active Attack Pills
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const knockoutBg = isActiveRow ? c.rowActiveBg : c.rowBg;
 
   for (let i = 0; i < rowNotes.length; i++) {
     const n = rowNotes[i];
@@ -732,7 +763,7 @@ function drawRow(p: DrawRowParams) {
       ctx.fillStyle = c.bg;
       ctx.fillText(label, nx, ny + 0.5);
     } else if (!n.isTiedContinuation) {
-      ctx.fillStyle = knockoutBg;
+      ctx.fillStyle = paper;
       ctx.fillRect(nx - pillW / 2 + 1, ny - 8, pillW - 2, 16);
 
       if (isRinging) {
@@ -759,7 +790,7 @@ function drawRow(p: DrawRowParams) {
         ny,
         pillW,
         rowY,
-        knockoutBg,
+        paper,
         fontScale,
         bendColor,
         sansFont
@@ -767,12 +798,13 @@ function drawRow(p: DrawRowParams) {
     }
   }
 
-  // End row clip and stroke outer rounded card border
+  // End row clip and stroke the paper edge
   ctx.restore();
-  drawRoundedRect(ctx, 0.5, rowY + 0.5, width - 1, ROW_HEIGHT - 1, rowRadius);
+  traceRow();
   ctx.strokeStyle = isActiveRow ? c.rowActiveBorder : c.rowBorder;
   ctx.lineWidth = 1;
   ctx.stroke();
+  if (folio) drawSpindle(ctx, p.spindle, rowY, width, ROW_HEIGHT, "right");
 
   if (pulse) {
     // Four step lights track progress through the current measure.
@@ -814,7 +846,12 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
   const [canvasDims, setCanvasDims] = useState({ width: 1000, height: 700 });
 
   const laneLeft = GUTTER_WIDTH;
-  const laneRight = Math.max(laneLeft + 200, canvasDims.width - RIGHT_PADDING);
+  const folio = theme.id === "folio";
+  const rightPadding = folio ? SCROLL_MARGIN : RIGHT_PADDING;
+  const rowGap = folio ? SCROLL_GAP : ROW_GAP;
+  const stride = ROW_HEIGHT + rowGap;
+  const topPad = folio ? SCROLL_BLEED + 3 : TOP_CANVAS_PAD;
+  const laneRight = Math.max(laneLeft + 200, canvasDims.width - rightPadding);
   const laneWidth = laneRight - laneLeft;
 
   const rows: SheetRowLayout[] = useMemo(
@@ -848,10 +885,10 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
   }, [rows, track.notes, track.chords]);
 
   const totalContentHeight =
-    TOP_CANVAS_PAD +
-    Math.max(1, rows.length) * ROW_STRIDE -
-    ROW_GAP +
-    BOTTOM_CANVAS_PAD;
+    topPad +
+    Math.max(1, rows.length) * stride -
+    rowGap +
+    (folio ? SCROLL_BLEED + 3 : BOTTOM_CANVAS_PAD);
 
   const measureHasNotes = useMemo(() => {
     const set = new Set<number>();
@@ -921,6 +958,11 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
     const c = theme.canvas;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const numStrings = Math.max(4, track.tuningMidi.length);
+    let vellum: ReturnType<typeof makeVellum> = null;
+    let spindle: HTMLImageElement | null = null;
+    let activeVellum: ReturnType<typeof makeVellum> = null;
+    const bleed = theme.id === "folio" ? SCROLL_BLEED : 0;
+    const bitmapHeight = ROW_HEIGHT + 2 * bleed;
     const rowCache = new Map<string, HTMLCanvasElement>();
 
     const style = getComputedStyle(document.documentElement);
@@ -958,7 +1000,7 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
 
       const off = document.createElement("canvas");
       off.width = Math.max(1, Math.floor(canvasDims.width * dpr));
-      off.height = Math.max(1, Math.floor(ROW_HEIGHT * dpr));
+      off.height = Math.max(1, Math.floor(bitmapHeight * dpr));
       const octx = off.getContext("2d");
       if (octx) {
         octx.scale(dpr, dpr);
@@ -967,7 +1009,7 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
           row: rows[rIdx],
           rowNotes: notesByRow[rIdx] ?? [],
           rowChords: chordsByRow[rIdx] ?? [],
-          rowY: 0,
+          rowY: bleed,
           width: canvasDims.width,
           laneLeft,
           laneRight,
@@ -975,6 +1017,8 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
           tuningNames: track.tuningNames,
           measureHasNotes,
           themeId: theme.id,
+          vellum,
+          spindle,
           c,
           monoFont,
           sansFont,
@@ -1024,7 +1068,7 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
       if (playing && activeRowIdx !== lastFollowedRowRef.current) {
         lastFollowedRowRef.current = activeRowIdx;
         const rowTopPage =
-          window.scrollY + outerRect.top + TOP_CANVAS_PAD + activeRowIdx * ROW_STRIDE;
+          window.scrollY + outerRect.top + topPad + activeRowIdx * stride;
         const rowBottomPage = rowTopPage + ROW_HEIGHT;
         const panel = outerEl.closest(".flex-col")?.querySelector("[data-performance]");
         const panelHeight = panel?.getBoundingClientRect().height ?? 0;
@@ -1032,8 +1076,12 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
         const safeTop = window.scrollY + inset;
         const safeBottom = window.scrollY + window.innerHeight - 116;
 
-        if (rowTopPage < safeTop || rowBottomPage > safeBottom) {
-          const padding = Math.max(0, Math.min(40, safeBottom - safeTop - ROW_HEIGHT));
+        // Keep both handles visible when there is space. On short screens
+        // the notation gets priority over the projecting ends.
+        const spare = Math.max(0, safeBottom - safeTop - ROW_HEIGHT);
+        const clearance = Math.min(bleed, spare / 2);
+        if (rowTopPage - clearance < safeTop || rowBottomPage + clearance > safeBottom) {
+          const padding = Math.min(40, spare - clearance);
           window.scrollTo({
             top: Math.max(0, rowTopPage - inset - padding),
             behavior: "smooth",
@@ -1047,21 +1095,21 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
 
       const firstVisible = Math.max(
         0,
-        Math.floor((scrollOffset - TOP_CANVAS_PAD) / ROW_STRIDE)
+        Math.floor((scrollOffset - topPad - bleed) / stride)
       );
       const lastVisible = Math.min(
         rows.length - 1,
-        Math.ceil((scrollOffset + canvasDims.height - TOP_CANVAS_PAD) / ROW_STRIDE)
+        Math.ceil((scrollOffset + canvasDims.height - topPad) / stride)
       );
 
       for (let rIdx = firstVisible; rIdx <= lastVisible; rIdx++) {
-        const rowY = TOP_CANVAS_PAD + rIdx * ROW_STRIDE - scrollOffset;
+        const rowY = topPad + rIdx * stride - scrollOffset;
         const isActiveRow = rIdx === activeRowIdx;
         const isPastRow = rIdx < activeRowIdx;
 
         if (!isActiveRow) {
           const bmp = getStaticRowBitmap(rIdx, isPastRow);
-          ctx.drawImage(bmp, 0, rowY, canvasDims.width, ROW_HEIGHT);
+          ctx.drawImage(bmp, 0, rowY - bleed, canvasDims.width, bitmapHeight);
         } else {
           drawRow({
             ctx,
@@ -1076,6 +1124,8 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
             tuningNames: track.tuningNames,
             measureHasNotes,
             themeId: theme.id,
+            vellum: activeVellum,
+            spindle,
             c,
             monoFont,
             sansFont,
@@ -1107,6 +1157,26 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
     const unsub = engine.subscribe(() => scheduleRender(false));
     window.addEventListener("scroll", onScroll, { passive: true });
 
+    if (theme.id === "folio") {
+      const roll = new Image();
+      roll.onload = () => {
+        if (disposed) return;
+        spindle = roll;
+        rowCache.clear();
+        scheduleRender(true);
+      };
+      roll.src = "/themes/scroll-spindle.webp";
+      const image = new Image();
+      image.onload = () => {
+        if (disposed) return;
+        vellum = makeVellum(ctx, image, c.rowBg);
+        activeVellum = makeVellum(ctx, image, c.rowActiveBg);
+        rowCache.clear();
+        scheduleRender(true);
+      };
+      image.src = "/themes/vellum.webp";
+    }
+
     scheduleRender(true);
     // Rebuild cached bitmaps after the browser swaps in local web fonts,
     // even if the transport is paused and the viewport hasn't moved.
@@ -1134,6 +1204,8 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
     laneRight,
     canvasDims,
     totalContentHeight,
+    topPad,
+    stride,
     theme,
     measureHasNotes,
   ]);
@@ -1147,7 +1219,8 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
     const worldY = clientY - outerRect.top;
     if (localX < GUTTER_WIDTH) return null;
 
-    const rawRowIdx = Math.floor((worldY - TOP_CANVAS_PAD) / ROW_STRIDE);
+    // Split the space between staves so a lifted edge selects its own row.
+    const rawRowIdx = Math.floor((worldY - topPad + (folio ? rowGap / 2 : 0)) / stride);
     const rowIdx = Math.max(0, Math.min(rows.length - 1, rawRowIdx));
     const row = rows[rowIdx];
 

@@ -48,14 +48,14 @@
   --vellum: url("/themes/vellum.webp");
 }
 [data-theme="folio"] .paper-bg-stage {
-  background: var(--color-ink-0) var(--vellum) center top / 880px;
+  background: var(--color-ink-2);
 }
-[data-theme="folio"] .paper-bg-tooth { display: none; }
-[data-theme="folio"] .paper-grain-overlay {
+[data-theme="folio"] .paper-bg-tooth {
   background: var(--vellum) center top / 880px;
-  opacity: .14;
-  mix-blend-mode: multiply;
+  opacity: .24;
+  mix-blend-mode: normal;
 }
+[data-theme="folio"] .paper-grain-overlay { display: none; }
 [data-theme="folio"] :is(.paper-card, .theme-menu, dialog, header button) {
   border-radius: 2px;
   background-image: var(--vellum);
