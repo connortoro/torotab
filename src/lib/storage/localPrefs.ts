@@ -43,7 +43,7 @@ export interface PersistedLocalTabData {
 }
 
 export function isThemeId(value: unknown): value is ThemeId {
-  return typeof value === "string" && value in THEMES;
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(THEMES, value);
 }
 
 function getStorage(): Storage | null {

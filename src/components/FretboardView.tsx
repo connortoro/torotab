@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { FlipHorizontal2 } from "lucide-react";
 import { TabPlaybackEngine } from "@/lib/audio/playbackEngine";
 import { TabSong, TabTrack } from "@/lib/tab/types";
-import { TabTheme } from "@/lib/theme";
+import { FRET_FONT, loadCanvasFonts, TabTheme } from "@/lib/theme";
 
 interface FretboardViewProps {
   song: TabSong;
@@ -175,12 +175,12 @@ export const FretboardView: React.FC<FretboardViewProps> = React.memo(function F
       sctx.fillStyle = c.neckBoardBg;
       sctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
 
-      if (sharedWoodReady && sharedWoodImg && sharedWoodImg.naturalWidth > 0) {
+      if ((theme.id === "nord" || theme.id === "folio") && sharedWoodReady && sharedWoodImg && sharedWoodImg.naturalWidth > 0) {
         const woodPattern = sctx.createPattern(sharedWoodImg, "repeat");
         if (woodPattern) {
           sctx.save();
           sctx.globalCompositeOperation = "soft-light";
-          sctx.globalAlpha = 0.15;
+          sctx.globalAlpha = theme.id === "folio" ? 0.48 : 0.15;
           sctx.fillStyle = woodPattern;
           sctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
           sctx.restore();
@@ -199,18 +199,32 @@ export const FretboardView: React.FC<FretboardViewProps> = React.memo(function F
       // 2. Fret inlays
       const midY = (stringTop + stringBottom) / 2;
       sctx.fillStyle = c.inlay;
+      const inlay = (x: number, y: number) => {
+        if (theme.id === "pulse") {
+          sctx.fillRect(x - 5, y - 2, 10, 4);
+        } else if (theme.id === "folio" || theme.id === "dusk") {
+          const waist = theme.id === "folio" ? 2.5 : 1.2;
+          sctx.beginPath();
+          sctx.moveTo(x, y - 7);
+          sctx.quadraticCurveTo(x + waist, y - waist, x + 5, y);
+          sctx.quadraticCurveTo(x + waist, y + waist, x, y + 7);
+          sctx.quadraticCurveTo(x - waist, y + waist, x - 5, y);
+          sctx.quadraticCurveTo(x - waist, y - waist, x, y - 7);
+          sctx.fill();
+        } else {
+          sctx.beginPath();
+          sctx.arc(x, y, 4, 0, Math.PI * 2);
+          sctx.fill();
+        }
+      };
       for (let f = 1; f <= NUM_FRETS; f++) {
         const cx = getFretCenterX(f);
         if (SINGLE_INLAYS.has(f + track.capo)) {
-          sctx.beginPath();
-          sctx.arc(cx, midY, 4, 0, Math.PI * 2);
-          sctx.fill();
+          inlay(cx, midY);
         } else if (DOUBLE_INLAYS.has(f + track.capo)) {
           const offset = stringSpacing * 1.05;
-          sctx.beginPath();
-          sctx.arc(cx, midY - offset, 4, 0, Math.PI * 2);
-          sctx.arc(cx, midY + offset, 4, 0, Math.PI * 2);
-          sctx.fill();
+          inlay(cx, midY - offset);
+          inlay(cx, midY + offset);
         }
       }
 
@@ -367,7 +381,7 @@ export const FretboardView: React.FC<FretboardViewProps> = React.memo(function F
         ctx.fill();
         ctx.stroke();
 
-        ctx.font = `600 10px ${monoFont}`;
+        ctx.font = `700 11px ${FRET_FONT}`;
         ctx.fillStyle = c.previewText;
         ctx.fillText(String(m.fret), cx, cy + 0.5);
       }
@@ -418,7 +432,7 @@ export const FretboardView: React.FC<FretboardViewProps> = React.memo(function F
         ctx.arc(cx, cy, isAttack ? 10 : 9, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.font = `700 11px ${monoFont}`;
+        ctx.font = `700 13px ${FRET_FONT}`;
         ctx.fillStyle = c.bg;
         ctx.fillText(String(m.fret), cx, cy + 0.5);
       }
@@ -470,6 +484,7 @@ export const FretboardView: React.FC<FretboardViewProps> = React.memo(function F
 
     const unsub = engine.subscribe(() => scheduleRender(false));
     scheduleRender(true);
+    loadCanvasFonts().then(() => scheduleRender(true));
 
     return () => {
       disposed = true;

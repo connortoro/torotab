@@ -11,7 +11,7 @@ import {
   rowXToBeat,
 } from "@/lib/tab/layout";
 import { BendType, TabChord, TabNote, TabSong, TabTrack } from "@/lib/tab/types";
-import { TabTheme } from "@/lib/theme";
+import { FRET_FONT, loadCanvasFonts, TabTheme, ThemeId } from "@/lib/theme";
 
 interface TabSheetProps {
   song: TabSong;
@@ -267,6 +267,7 @@ interface DrawRowParams {
   numStrings: number;
   tuningNames: string[];
   measureHasNotes: Set<number>;
+  themeId: ThemeId;
   c: TabTheme["canvas"];
   monoFont: string;
   sansFont: string;
@@ -288,6 +289,7 @@ function drawRow(p: DrawRowParams) {
     numStrings,
     tuningNames,
     measureHasNotes,
+    themeId,
     c,
     monoFont,
     sansFont,
@@ -296,7 +298,11 @@ function drawRow(p: DrawRowParams) {
     playheadBeat,
   } = p;
 
-  const rowRadius = 10;
+  const folio = themeId === "folio";
+  const pulse = themeId === "pulse";
+  const dusk = themeId === "dusk";
+  const rowRadius = folio || pulse ? 0 : dusk ? 22 : 10;
+  const noteRadius = pulse ? 0 : dusk || folio ? 12 : 3;
 
   // Clip row contents to rounded sheet card
   ctx.save();
@@ -344,11 +350,16 @@ function drawRow(p: DrawRowParams) {
   ctx.lineTo(GUTTER_WIDTH - 0.5, rowY + ROW_HEIGHT);
   ctx.stroke();
 
-  ctx.font = `600 11px ${monoFont}`;
+  if (folio) {
+    ctx.fillStyle = c.gutterBorder;
+    ctx.fillRect(GUTTER_WIDTH - 4, rowY, 1, ROW_HEIGHT);
+  }
+
+  ctx.font = folio ? 'italic 600 14px "Fraunces Variable", serif' : `600 11px ${monoFont}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = isActiveRow ? c.accent : c.barNum;
-  ctx.fillText("TAB", GUTTER_WIDTH / 2, rowY + 18);
+  ctx.fillText(folio ? "Tab." : "TAB", GUTTER_WIDTH / 2, rowY + 18);
 
   const tuningTextColor = isActiveRow ? c.tuningActiveText : c.tuningText;
   for (let s = 0; s < numStrings; s++) {
@@ -410,6 +421,10 @@ function drawRow(p: DrawRowParams) {
     const beatsInMeasure = Math.max(1, Math.round(m.durationBeats));
     for (let b = 1; b < beatsInMeasure; b++) {
       const tx = Math.round(beatToX(m.startBeat + b)) + 0.5;
+      if (pulse) {
+        ctx.fillStyle = c.beatTick;
+        ctx.fillRect(tx - 1.5, rowY + 15, 3, 3);
+      }
       ctx.moveTo(tx, rowY + 23);
       ctx.lineTo(tx, rowY + 29);
     }
@@ -431,15 +446,15 @@ function drawRow(p: DrawRowParams) {
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillStyle = isCurrentMeasure ? c.accent : c.barNum;
-    ctx.fillText(String(m.number), mx + 7, rowY + 14);
+    ctx.fillText(pulse ? String(m.number).padStart(3, "0") : String(m.number), mx + 7, rowY + 14);
 
     if (m.section) {
       const secLabel = m.section.toUpperCase();
       ctx.font = `600 9.5px ${sansFont}`;
       const secW = ctx.measureText(secLabel).width + 10;
-      const secX = mx + 28;
+      const secX = mx + (pulse ? 34 : 28);
       const secY = rowY + 7;
-      drawRoundedRect(ctx, secX, secY, secW, 14, 4);
+      drawRoundedRect(ctx, secX, secY, secW, 14, pulse ? 0 : dusk ? 7 : 4);
       ctx.fillStyle = c.sectionBg;
       ctx.fill();
       ctx.strokeStyle = c.sectionBorder;
@@ -607,7 +622,7 @@ function drawRow(p: DrawRowParams) {
 
   // 6. Playhead & Soft Trailing Wake on Active Row
   if (isActiveRow && playheadX >= laneLeft - 1 && playheadX <= laneRight + 2) {
-    const wakeWidth = 54;
+    const wakeWidth = folio ? 14 : dusk ? 88 : 54;
     const wakeLeft = Math.max(GUTTER_WIDTH, playheadX - wakeWidth);
     if (playheadX > wakeLeft) {
       const wakeGrad = ctx.createLinearGradient(wakeLeft, 0, playheadX, 0);
@@ -663,12 +678,13 @@ function drawRow(p: DrawRowParams) {
       isPastRow || (isActiveRow && playheadBeat > n.startBeat + duration);
 
     const fontScale = getMeasureFontScale(row, n.measureIndex);
-    const fontSize = Math.round(13 * fontScale * 2) / 2;
+    const fontSize = Math.round(15 * fontScale * 2) / 2;
     const label = n.isDead ? "×" : String(n.fret);
     const isTwoDigit = label.length >= 2;
     const pillW = (isTwoDigit ? 23 : 19) * fontScale;
     const pillH = Math.max(15, 21 * fontScale);
 
+    ctx.font = `700 ${fontSize}px ${FRET_FONT}`;
     if (isHit) {
       // Soft outer halo without Gaussian shadowBlur
       ctx.fillStyle = c.accentGlow;
@@ -678,7 +694,7 @@ function drawRow(p: DrawRowParams) {
         ny - pillH / 2 - 2.5,
         pillW + 5,
         pillH + 5,
-        5
+        pulse ? 0 : noteRadius + 2
       );
       ctx.fill();
 
@@ -689,18 +705,16 @@ function drawRow(p: DrawRowParams) {
         ny - pillH / 2,
         pillW,
         pillH,
-        3
+        noteRadius
       );
       ctx.fill();
 
-      ctx.font = `700 ${fontSize}px ${monoFont}`;
       ctx.fillStyle = c.bg;
       ctx.fillText(label, nx, ny + 0.5);
     } else if (!n.isTiedContinuation) {
       ctx.fillStyle = knockoutBg;
       ctx.fillRect(nx - pillW / 2 + 1, ny - 8, pillW - 2, 16);
 
-      ctx.font = `${n.isDead ? "700" : "600"} ${fontSize}px ${monoFont}`;
       if (isRinging) {
         ctx.fillStyle = c.noteRinging;
       } else if (isPast) {
@@ -739,6 +753,20 @@ function drawRow(p: DrawRowParams) {
   ctx.strokeStyle = isActiveRow ? c.rowActiveBorder : c.rowBorder;
   ctx.lineWidth = 1;
   ctx.stroke();
+
+  if (folio) {
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.fillRect(0, rowY + 3, width, 1);
+    ctx.fillRect(0, rowY + ROW_HEIGHT - 4, width, 1);
+  } else if (pulse) {
+    ctx.fillStyle = isActiveRow ? c.accent : c.barNum;
+    for (const x of [0, width - 11]) {
+      for (const y of [rowY, rowY + ROW_HEIGHT - 2]) {
+        ctx.fillRect(x, y, 11, 2);
+        ctx.fillRect(x === 0 ? 0 : width - 2, y === rowY ? y : y - 9, 2, 11);
+      }
+    }
+  }
 }
 
 /**
@@ -928,6 +956,7 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
           numStrings,
           tuningNames: track.tuningNames,
           measureHasNotes,
+          themeId: theme.id,
           c,
           monoFont,
           sansFont,
@@ -1028,6 +1057,7 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
             numStrings,
             tuningNames: track.tuningNames,
             measureHasNotes,
+            themeId: theme.id,
             c,
             monoFont,
             sansFont,
@@ -1059,8 +1089,13 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
     const unsub = engine.subscribe(() => scheduleRender(false));
     window.addEventListener("scroll", onScroll, { passive: true });
 
-    // Initial paint
     scheduleRender(true);
+    // Rebuild cached bitmaps after the browser swaps in local web fonts,
+    // even if the transport is paused and the viewport hasn't moved.
+    loadCanvasFonts().then(() => {
+      rowCache.clear();
+      scheduleRender(true);
+    });
 
     return () => {
       disposed = true;

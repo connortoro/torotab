@@ -286,7 +286,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
 
   if (!video) {
     return (
-      <div className="text-center text-xs text-fg-2">
+      <div className="video-attachment text-center text-xs text-fg-2">
         {videos &&
           (adding ? (
             <form

@@ -1,0 +1,322 @@
+/* The menu samples keep their own typography and material in every theme. */
+.theme-sample {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 56px;
+  height: 40px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px #ffffff24, 0 1px 3px #0002;
+  font-size: 21px;
+  line-height: 1;
+}
+.sample-nord {
+  font: 600 18px var(--font-jetbrains), monospace;
+  color: #88c0d0;
+  background: linear-gradient(135deg, #222938, #12161e);
+}
+.sample-folio {
+  background: #f7ecd2 url("/textures/paper-grain.png") center / 250px;
+  background-blend-mode: soft-light;
+  color: #9c3724;
+  font: italic 600 23px "Fraunces Variable", serif;
+  outline: 1px solid #ab936c;
+  outline-offset: -4px;
+}
+.sample-pulse {
+  border-radius: 1px;
+  color: #c1ff51;
+  background: radial-gradient(#45eadc44 .6px, transparent 1px) 0 0 / 5px 5px #070b0c;
+  font: 700 18px "Space Grotesk Variable", sans-serif;
+  text-transform: uppercase;
+}
+.sample-dusk {
+  background: url("/themes/dusk.svg") 77% 45% / 170px 60px;
+  color: #fff6fb;
+  text-shadow: 0 1px 6px #301743;
+  font: 900 21px "Nunito Variable", sans-serif;
+  border-radius: 14px;
+}
+:is([data-theme="folio"], [data-theme="pulse"], [data-theme="dusk"]) .song-credit {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+/* Folio — a linen-bound score with a letterpress title and botanical ornaments. */
+[data-theme="folio"] {
+  color-scheme: light;
+}
+[data-theme="folio"] .paper-bg-stage {
+  background:
+    linear-gradient(90deg, #80532324, transparent 6%, transparent 94%, #80532326),
+    radial-gradient(ellipse at 50% 22%, #fff9e8, transparent 76%),
+    #e5d2af;
+}
+[data-theme="folio"] .paper-bg-tooth {
+  opacity: .12;
+  mix-blend-mode: multiply;
+}
+[data-theme="folio"] .paper-grain-overlay {
+  opacity: .08;
+  mix-blend-mode: multiply;
+  background-size: 242px;
+}
+[data-theme="folio"] :is(.paper-card, .theme-menu, dialog, header button) {
+  border-radius: 3px;
+  background-image: url("/textures/paper-grain.png");
+  background-size: 300px;
+  background-blend-mode: soft-light;
+  box-shadow: inset 0 1px #fffffa, 0 1px 2px #4c2a101c, 0 5px 12px #68370c0a;
+}
+[data-theme="folio"] header {
+  padding-bottom: 12px;
+  border-bottom: 4px double var(--color-line-2);
+}
+[data-theme="folio"] header .paper-card {
+  border-radius: 50%;
+  border: 1px solid var(--color-line-2);
+  outline: 1px solid var(--color-line);
+  outline-offset: 2px;
+}
+[data-theme="folio"] :is(.wordmark, h1, h2, .song-credit p, .theme-menu [role="option"] .font-semibold) {
+  font-family: "Fraunces Variable", Georgia, serif;
+}
+[data-theme="folio"] .wordmark {
+  font-size: 22px;
+  font-style: italic;
+}
+[data-theme="folio"] .song-heading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2vw;
+  margin-block: clamp(28px, 3vw, 50px);
+}
+[data-theme="folio"] .song-heading::before,
+[data-theme="folio"] .song-heading::after {
+  content: "";
+  flex: 0 0 min(19vw, 280px);
+  aspect-ratio: 30 / 11;
+  background: url("/themes/folio.svg") center / contain no-repeat;
+}
+[data-theme="folio"] .song-heading::after { transform: scaleX(-1); }
+[data-theme="folio"] h1 {
+  font-size: clamp(32px, 4vw, 62px);
+  font-weight: 500;
+  line-height: 1.08;
+  letter-spacing: -.045em;
+  text-shadow: 0 1px #fff9eb;
+}
+[data-theme="folio"] .song-credit p {
+  font-size: clamp(17px, 1.5vw, 22px);
+  font-style: italic;
+  color: var(--color-amber);
+}
+[data-theme="folio"] footer.paper-card {
+  background-color: var(--color-ink-1);
+  border-top: 4px double var(--color-line-2);
+  box-shadow: 0 -8px 24px #53341117;
+}
+[data-theme="folio"] .transport-play {
+  outline: 1px solid var(--color-amber);
+  outline-offset: 2px;
+  margin-inline: 3px;
+  box-shadow: inset 0 -2px 3px #48140963;
+}
+[data-theme="folio"] .theme-menu,
+[data-theme="folio"] dialog {
+  box-shadow: 0 12px 36px #563a1a40;
+}
+[data-theme="folio"] dialog input[type="url"] { background: var(--color-ink-0); }
+@media (width < 640px) {
+  [data-theme="folio"] .song-heading { flex-direction: column; gap: 6px; margin-block: 16px 24px; }
+  [data-theme="folio"] .song-heading::before { flex-basis: auto; width: 108px; }
+  [data-theme="folio"] .song-heading::after { display: none; }
+}
+
+/* Pulse — rack panels, LED ticks and a live overview of the selected track. */
+[data-theme="pulse"] body { font-family: "Space Grotesk Variable", sans-serif; }
+[data-theme="pulse"] :is(.paper-grain-overlay, .paper-bg-tooth) { display: none; }
+[data-theme="pulse"] .paper-bg-stage {
+  background:
+    linear-gradient(90deg, #45eadc06 1px, transparent 1px) center / 48px 48px,
+    linear-gradient(#45eadc06 1px, transparent 1px) center / 48px 48px,
+    radial-gradient(#50838455 .7px, transparent 1px) center / 12px 12px,
+    radial-gradient(ellipse at top right, #0f2021, transparent 60%),
+    var(--color-ink-0);
+}
+[data-theme="pulse"] :is(.paper-card, dialog, .theme-menu, button, input, select, header a) {
+  border-radius: 2px;
+}
+[data-theme="pulse"] :is(header button, .paper-card, dialog, .theme-menu) {
+  box-shadow: inset 0 1px #ecffff0c, 0 3px #030707;
+}
+[data-theme="pulse"] :is(header, footer, .pulse-trace, .song-credit p) {
+  font-family: var(--font-jetbrains), monospace;
+}
+[data-theme="pulse"] .wordmark {
+  font-family: "Space Grotesk Variable", sans-serif;
+  color: var(--color-amber);
+  font-weight: 700;
+  font-size: 19px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+[data-theme="pulse"] .song-heading {
+  display: flex;
+  gap: 6%;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  padding: 24px clamp(16px, 2vw, 34px);
+  margin-block: 26px 24px;
+  background: linear-gradient(110deg, #182122, #0a1214 58%);
+  border: 1px solid var(--color-line-2);
+  border-left: 4px solid var(--color-amber);
+  position: relative;
+}
+[data-theme="pulse"] .song-heading::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: 0;
+  width: 86px;
+  height: 5px;
+  background: repeating-linear-gradient(-55deg, var(--color-accent-2) 0 3px, transparent 3px 6px);
+}
+[data-theme="pulse"] h1 {
+  font-size: clamp(32px, 4vw, 64px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -.055em;
+}
+[data-theme="pulse"] .song-credit p {
+  color: var(--color-accent-2);
+  font-size: 13px;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  margin-top: 14px;
+}
+.pulse-trace { flex: 0 0 34%; }
+.pulse-trace svg {
+  width: 100%;
+  height: 52px;
+  background: repeating-linear-gradient(90deg, #45eadc16 0 1px, transparent 1px 12.5%);
+}
+.pulse-trace path:last-child { clip-path: inset(0 100% 0 0); }
+.pulse-trace div {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  color: var(--color-fg-2);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .1em;
+}
+[data-theme="pulse"] .transport-play {
+  box-shadow: 0 0 16px #c1ff5126, inset 0 -3px #070b0c33;
+}
+[data-theme="pulse"] footer.paper-card {
+  background: #101719;
+  border-top: 2px solid var(--color-accent-2);
+  box-shadow: 0 -6px 26px #0008;
+}
+[data-theme="pulse"] input.studio-slider::-webkit-slider-thumb {
+  border-radius: 1px;
+  width: 7px;
+  background: var(--color-amber);
+}
+[data-theme="pulse"] input.studio-slider::-moz-range-thumb {
+  border-radius: 1px;
+  width: 7px;
+  background: var(--color-amber);
+}
+@media (width < 640px) {
+  [data-theme="pulse"] .song-heading {
+    display: block;
+    padding-block: 18px;
+  }
+  .pulse-trace { margin-top: 16px; }
+  .pulse-trace svg { height: 30px; }
+}
+
+/* Dusk — mountain silhouettes, star inlays and floating glass controls. */
+[data-theme="dusk"] body { font-family: "Nunito Variable", sans-serif; }
+[data-theme="dusk"] .paper-bg-stage {
+  background:
+    radial-gradient(ellipse 37% 182px at 50% 160px, #2319389e, transparent),
+    url("/themes/dusk.svg") center top / max(100%, 1080px) clamp(390px, 29vw, 550px) no-repeat,
+    #191735;
+}
+[data-theme="dusk"] .video-attachment:not(:empty) {
+  align-self: center;
+  max-width: 100%;
+  background: #241e40e6;
+  color: var(--color-fg-1);
+  padding: 3px 10px;
+  border-radius: 16px;
+}
+[data-theme="dusk"] .paper-bg-tooth { opacity: .22; }
+[data-theme="dusk"] :is(.wordmark, h1) {
+  font-family: "Nunito Variable", sans-serif;
+  font-weight: 900;
+}
+[data-theme="dusk"] .wordmark {
+  font-size: 21px;
+  letter-spacing: -.055em;
+}
+[data-theme="dusk"] .song-heading {
+  margin-block: 40px 72px;
+  text-shadow: 0 2px 14px #301535ad, 0 1px 2px #402552;
+}
+[data-theme="dusk"] h1 {
+  font-size: clamp(34px, 4.1vw, 62px);
+  letter-spacing: -.04em;
+  line-height: 1.08;
+}
+[data-theme="dusk"] .song-credit p {
+  font-size: 18px;
+  font-weight: 700;
+  color: #fff2e3;
+}
+[data-theme="dusk"] :is(header button, header .paper-card, footer button, .theme-menu [role="option"]) {
+  border-radius: 99px;
+}
+[data-theme="dusk"] :is(.paper-card, dialog, .theme-menu, header button) {
+  border-color: #ffedff30;
+  box-shadow: inset 0 1px #fff5ff1c, 0 8px 26px #100b252e;
+}
+[data-theme="dusk"] :is(section.paper-card, .theme-menu, dialog, div.paper-card:not(header *)) {
+  border-radius: 22px;
+}
+[data-theme="dusk"] :is(header button, footer.paper-card, .theme-menu) {
+  background: linear-gradient(120deg, #49375ad9, #262343ed);
+  backdrop-filter: blur(22px);
+}
+[data-theme="dusk"] header button:hover { border-color: var(--color-amber); }
+[data-theme="dusk"] footer.paper-card {
+  border-radius: 26px;
+  border-bottom: 1px solid #ffedff30;
+  margin-bottom: 10px;
+  box-shadow: inset 0 1px #fff5ff24, 0 8px 30px #0f0c2280;
+}
+[data-theme="dusk"] .transport-play:enabled {
+  background: linear-gradient(135deg, #ffe2a6, #ff9e95);
+  box-shadow: 0 2px 14px #ff977d66;
+}
+@media (width < 780px) {
+  [data-theme="dusk"] .paper-bg-stage {
+    background-position: center top, 91% top;
+  }
+  [data-theme="dusk"] .song-heading {
+    margin-block: 30px 66px;
+    padding-inline: 8px;
+  }
+  [data-theme="dusk"] .song-credit {
+    padding: 12px;
+    border-radius: 22px;
+    background: #22183970;
+    backdrop-filter: blur(6px);
+  }
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   Check,
@@ -52,6 +52,7 @@ import { PerformanceVideo, validVideo, youtubeIdPattern } from "@/lib/videoSync"
 import { FretboardView } from "./FretboardView";
 import { TabSearchModal } from "./TabSearchModal";
 import { PerformancePanel } from "./PerformancePanel";
+import { PulseTrace } from "./PulseTrace";
 import { TabSheet } from "./TabSheet";
 import { preloadYouTubeApi } from "./YouTubePlayer";
 
@@ -213,6 +214,22 @@ const ThemeDropup: React.FC<{
   const rootRef = useRef<HTMLDivElement | null>(null);
   const active = THEMES[themeId];
 
+  // The controls wrap on narrow screens. Keep the menu within the viewport
+  // even when its trigger ends up at the beginning of a new line.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const menu = root?.querySelector<HTMLElement>(".theme-menu");
+    if (!open || !root || !menu) return;
+    const position = () => {
+      const bounds = root.getBoundingClientRect();
+      menu.style.right = Math.min(0, bounds.right - menu.offsetWidth - 12) + "px";
+      menu.style.maxHeight = Math.max(80, bounds.top - 22) + "px";
+    };
+    position();
+    window.addEventListener("resize", position);
+    return () => window.removeEventListener("resize", position);
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
@@ -237,7 +254,7 @@ const ThemeDropup: React.FC<{
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label="Select color theme"
+        aria-label="Select theme"
         onClick={() => setOpen((v) => !v)}
         className={`flex h-8 items-center gap-2 rounded-md px-2 text-[13px] text-fg-0 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
           open ? "bg-fg-0/[0.08]" : "hover:bg-fg-0/[0.06]"
@@ -246,11 +263,11 @@ const ThemeDropup: React.FC<{
         <span aria-hidden="true" className="flex items-center -space-x-1">
           <span
             className="h-2.5 w-2.5 rounded-full ring-1 ring-ink-1"
-            style={{ backgroundColor: active.swatch }}
+            style={{ backgroundColor: active.css.accent }}
           />
           <span
             className="h-2.5 w-2.5 rounded-full ring-1 ring-ink-1"
-            style={{ backgroundColor: active.swatch2 }}
+            style={{ backgroundColor: active.css.accent2 }}
           />
         </span>
         <span className="leading-none">{active.label}</span>
@@ -264,8 +281,8 @@ const ThemeDropup: React.FC<{
       {open && (
         <div
           role="listbox"
-          aria-label="Color themes"
-          className="absolute right-0 bottom-full z-50 mb-2.5 w-56 origin-bottom-right rounded-lg border border-line-2/85 bg-ink-1/96 p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+          aria-label="Themes"
+          className="theme-menu absolute right-0 bottom-full z-50 mb-2.5 w-[min(17rem,90vw)] overflow-y-auto origin-bottom-right rounded-lg border border-line-2/85 bg-ink-1 p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.65)] backdrop-blur-xl"
         >
           <div className="px-2 pt-1 pb-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-fg-3">
             Theme
@@ -290,29 +307,12 @@ const ThemeDropup: React.FC<{
                       : "text-fg-1 hover:bg-fg-0/[0.05] hover:text-fg-0"
                   }`}
                 >
-                  <span
-                    aria-hidden="true"
-                    className="flex h-5 w-11 shrink-0 overflow-hidden rounded-[4px] ring-1 ring-white/10"
-                  >
-                    <span
-                      className="flex-1"
-                      style={{ backgroundColor: t.css.ink0 }}
-                    />
-                    <span
-                      className="flex-1"
-                      style={{ backgroundColor: t.css.ink2 }}
-                    />
-                    <span
-                      className="flex-1"
-                      style={{ backgroundColor: t.swatch }}
-                    />
-                    <span
-                      className="flex-1"
-                      style={{ backgroundColor: t.swatch2 }}
-                    />
+                  <span aria-hidden="true" className={`theme-sample sample-${id}`}>
+                    <span>Aa</span>
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
-                    {t.label}
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[14px] font-semibold">{t.label}</span>
+                    <span className="block text-[11px] text-fg-2">{t.description}</span>
                   </span>
                   <Check
                     className={`h-3.5 w-3.5 shrink-0 transition-opacity ${
@@ -456,6 +456,8 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
     [engine]
   );
 
+  const traceProgressRef = useRef<SVGPathElement>(null);
+
   // Zero-re-render dock playhead telemetry loop (updates DOM directly, 0% CPU when idle!)
   useEffect(() => {
     let rafId = 0;
@@ -494,6 +496,11 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
         scrubberThumbRef.current.style.left = `${ratio * 100}%`;
       }
 
+      if (traceProgressRef.current && song?.totalBeats) {
+        const progress = Math.min(1, Math.max(0, beat / song.totalBeats));
+        traceProgressRef.current.style.clipPath = `inset(0 ${100 - progress * 100}% 0 0)`;
+      }
+
       const roundedBeat = Math.round(beat);
       if (scrubberSliderRef.current && roundedBeat !== lastAriaBeat) {
         lastAriaBeat = roundedBeat;
@@ -529,7 +536,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
       if (rafId !== 0) cancelAnimationFrame(rafId);
       unsub();
     };
-  }, [engine, song, persistSession]);
+  }, [engine, song, persistSession, themeId]);
 
   // Sync settings to localStorage whenever they change (after initial hydration)
   useEffect(() => {
@@ -574,8 +581,8 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
     setLeftHanded((prev) => !prev);
   }, []);
 
-  useEffect(() => {
-    applyThemeCssVars(theme);
+  useLayoutEffect(() => {
+    if (settingsHydratedRef.current) applyThemeCssVars(theme);
   }, [theme]);
 
   const activeTrack = useMemo(() => {
@@ -1402,7 +1409,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
                 accent2={theme.css.accent2}
               />
             </div>
-            <span className="font-mono text-[14px] font-semibold tracking-tight text-fg-0">
+            <span className="wordmark font-mono text-[14px] font-semibold tracking-tight text-fg-0">
               torotab
             </span>
           </a>
@@ -1449,27 +1456,31 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
           </div>
         </header>
 
-        {/* BIG CENTERED SONG TITLE */}
-        <div className="mt-10 mb-10 text-center sm:mt-14 sm:mb-12">
-          <h1
-            className={`text-3xl font-semibold tracking-[-0.025em] sm:text-4xl ${
-              song ? "text-fg-0" : "text-fg-2"
-            }`}
-          >
-            {song ? song.title : "No tab loaded"}
-          </h1>
-          {song && (
-            <p className="mt-2 text-[15px] text-fg-1">
-              {song.artist}
-              {activeTrack && activeTrack.capo > 0 && (
-                <>
-                  {song.artist && (
-                    <span className="mx-2 text-fg-3">·</span>
-                  )}
-                  <span className="text-fg-2">Capo {activeTrack.capo}</span>
-                </>
-              )}
-            </p>
+        <div className="song-heading mt-10 mb-10 text-center sm:mt-14 sm:mb-12">
+          <div className="song-credit">
+            <h1
+              className={`text-3xl font-semibold tracking-[-0.025em] sm:text-4xl ${
+                song ? "text-fg-0" : "text-fg-2"
+              }`}
+            >
+              {song ? song.title : "No tab loaded"}
+            </h1>
+            {song && (
+              <p className="mt-2 text-[15px] text-fg-1">
+                {song.artist}
+                {activeTrack && activeTrack.capo > 0 && (
+                  <>
+                    {song.artist && (
+                      <span className="mx-2 text-fg-3">·</span>
+                    )}
+                    <span className="text-fg-2">Capo {activeTrack.capo}</span>
+                  </>
+                )}
+              </p>
+            )}
+          </div>
+          {themeId === "pulse" && song && activeTrack && (
+            <PulseTrace song={song} track={activeTrack} progressRef={traceProgressRef} />
           )}
         </div>
 
@@ -1605,7 +1616,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
                     : "Play"
               }
               title={playQueued ? "Cancel pending playback (Space)" : isPlaying ? "Pause (Space)" : "Play (Space)"}
-              className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-amber text-ink-0 transition-[background-color,transform] duration-150 hover:bg-amber-hi active:scale-95 disabled:bg-ink-2 disabled:text-fg-3 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber focus-visible:ring-offset-2 focus-visible:ring-offset-ink-1"
+              className="transport-play grid h-9 w-9 shrink-0 place-items-center rounded-full bg-amber text-ink-0 transition-[background-color,transform] duration-150 hover:bg-amber-hi active:scale-95 disabled:bg-ink-2 disabled:text-fg-3 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber focus-visible:ring-offset-2 focus-visible:ring-offset-ink-1"
             >
               {loadingSounds || playQueued ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
