@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Instagram, Video, Youtube } from "lucide-react";
 import { PerformancePlayer, PlayerState, TabPlaybackEngine } from "@/lib/audio/playbackEngine";
-import { PerformanceVideo, performanceId, validVideo, youtubeStart } from "@/lib/videoSync";
+import { PerformanceVideo, performanceId, validVideo, youtubeIdPattern, youtubeStart } from "@/lib/videoSync";
+import { TikTokPlayer } from "./TikTokPlayer";
 import { InstagramPlayer } from "./InstagramPlayer";
 import { YouTubePlayer, preloadYouTubeApi } from "./YouTubePlayer";
 
@@ -17,7 +18,7 @@ interface Props {
   initialVideos?: PerformanceVideo[];
   preferredVideo?: string;
   engine: TabPlaybackEngine;
-  onStatus: (status: "loading" | "ready" | "off") => void;
+  onStatus: (status: "loading" | "ready" | "fixedRate" | "off") => void;
   onTempo: (rate: number, options?: { fromPlayer?: boolean }) => void;
   onSaved: (videos: PerformanceVideo[]) => void;
 }
@@ -54,7 +55,6 @@ export const PerformancePanel = React.memo(function PerformancePanel({
   const mounted = useRef(false);
   const prevTabIdRef = useRef(id);
   const prevVideosRef = useRef(initialVideos);
-  const prevVideoIdRef = useRef<string | undefined>(initialVideos?.[index]?.videoId);
 
   const video = videos?.[index];
 
@@ -64,6 +64,15 @@ export const PerformancePanel = React.memo(function PerformancePanel({
       mounted.current = false;
     };
   }, []);
+
+  const connect = useCallback((item: PerformanceVideo, p: PerformancePlayer) => {
+    const rate = p.setPlaybackRate
+      ? Math.max(0.25, Math.min(1.5, Math.round(engine.getTempoScale() * 4) / 4))
+      : 1;
+    if (rate !== engine.getTempoScale()) onTempo(rate);
+    engine.setPerformance(item.points, p);
+    onStatus(p.setPlaybackRate ? "ready" : "fixedRate");
+  }, [engine, onTempo, onStatus]);
 
   // Sync state cleanly when switching tabs without tearing down the warm YouTube iframe!
   useEffect(() => {
@@ -82,7 +91,6 @@ export const PerformancePanel = React.memo(function PerformancePanel({
       setVideos(initialVideos);
       setIndex(nextIdx);
       if (initialVideos.length === 0) {
-        prevVideoIdRef.current = undefined;
         if (player.current) {
           engine.detachPlayer(player.current);
           player.current = null;
@@ -90,16 +98,14 @@ export const PerformancePanel = React.memo(function PerformancePanel({
         onStatus("off");
       } else {
         const nextVid = initialVideos[nextIdx];
-        const sameVideo = nextVid && nextVid.videoId === prevVideoIdRef.current;
-        prevVideoIdRef.current = nextVid?.videoId;
-        if (nextVid && !nextVid.videoId.startsWith("instagram:")) {
+        const sameVideo = nextVid.videoId === video?.videoId;
+        if (nextVid && youtubeIdPattern.test(nextVid.videoId)) {
           void preloadYouTubeApi();
         }
         if (sameVideo && player.current) {
-          const quantized = Math.max(0.25, Math.min(1.5, Math.round(engine.getTempoScale() * 4) / 4));
-          if (quantized !== engine.getTempoScale()) onTempo(quantized);
-          engine.setPerformance(nextVid.points, player.current);
-          onStatus("ready");
+          if (tabChanged || JSON.stringify(nextVid.points) !== JSON.stringify(video?.points)) {
+            connect(nextVid, player.current);
+          }
         } else {
           onStatus("loading");
         }
@@ -116,13 +122,13 @@ export const PerformancePanel = React.memo(function PerformancePanel({
       }
       onStatus("off");
     }
-  }, [id, initialVideos, hasVideo, preferredVideo, engine, onStatus, onTempo]);
+  }, [id, initialVideos, hasVideo, preferredVideo, engine, onStatus, connect, video]);
 
   // If mounted with initialVideos containing a video, signal loading & pre-warm YT API immediately
   useEffect(() => {
     if (initialVideos && initialVideos.length > 0) {
       const first = initialVideos[index] ?? initialVideos[0];
-      if (first && !first.videoId.startsWith("instagram:")) {
+      if (first && youtubeIdPattern.test(first.videoId)) {
         void preloadYouTubeApi();
       }
       onStatus("loading");
@@ -165,7 +171,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
     const el = frame.current;
     if (!el || collapsed) return;
     const measure = () => {
-      const limit = video?.videoId.startsWith("instagram:")
+      const limit = video && !youtubeIdPattern.test(video.videoId)
         ? window.innerHeight * 0.56
         : Math.min((el.clientWidth * 9) / 16, window.innerHeight * 0.56);
       setMaxHeight(Math.max(MIN_VIDEO_HEIGHT, Math.floor(limit)));
@@ -198,13 +204,10 @@ export const PerformancePanel = React.memo(function PerformancePanel({
       player.current = p;
       const currentVideo = activeVideoRef.current;
       if (!p || !currentVideo) return;
-      const quantized = Math.max(0.25, Math.min(1.5, Math.round(engine.getTempoScale() * 4) / 4));
-      if (quantized !== engine.getTempoScale()) onTempo(quantized);
-      engine.setPerformance(currentVideo.points, p);
-      onStatus("ready");
+      connect(currentVideo, p);
       setError("");
     },
-    [engine, onTempo, onStatus]
+    [engine, connect]
   );
 
   const handlePlayerError = useCallback(
@@ -242,11 +245,11 @@ export const PerformancePanel = React.memo(function PerformancePanel({
   async function attach(data: FormData) {
     const url = String(data.get("url"));
     const videoId = performanceId(url);
-    if (!videoId) return setError("Enter a valid YouTube or Instagram URL.");
+    if (!videoId) return setError("Enter a valid YouTube, Instagram or TikTok URL.");
     setSaving(true);
     setError("");
     try {
-      let points = [{ beat: 0, seconds: youtubeStart(url) }];
+      let points = [{ beat: 0, seconds: youtubeIdPattern.test(videoId) ? youtubeStart(url) : 0 }];
       const file = data.get("sync");
       if (file instanceof File && file.size) {
         if (file.size > 1000000) return setError("Choose a sync file under 1 MB.");
@@ -278,6 +281,9 @@ export const PerformancePanel = React.memo(function PerformancePanel({
 
   const instagram = video?.videoId.startsWith("instagram:");
 
+  const tiktok = video?.videoId.startsWith("tiktok:");
+  const Player = tiktok ? TikTokPlayer : instagram ? InstagramPlayer : YouTubePlayer;
+
   if (!video) {
     return (
       <div className="text-center text-xs text-fg-2">
@@ -296,7 +302,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
                   name="url"
                   autoFocus
                   required
-                  placeholder="Paste a YouTube or Instagram URL"
+                  placeholder="Paste a YouTube, Instagram or TikTok URL"
                 />
                 <button className={button} disabled={saving}>
                   Attach
@@ -345,29 +351,29 @@ export const PerformancePanel = React.memo(function PerformancePanel({
           className={`mx-auto max-w-full ${isResizing ? "pointer-events-none" : ""}`}
           style={{ height: videoHeight, width: (videoHeight * 16) / 9 }}
         >
-          {instagram ? (
-            <InstagramPlayer
-              key={video.videoId}
-              videoId={video.videoId}
-              onReady={handlePlayerReady}
-              onError={handlePlayerError}
-              onRate={handlePlayerRate}
-              onState={handlePlayerState}
-            />
-          ) : (
-            <YouTubePlayer
-              videoId={video.videoId}
-              startSeconds={video.points[0]?.seconds ?? 0}
-              onReady={handlePlayerReady}
-              onError={handlePlayerError}
-              onRate={handlePlayerRate}
-              onState={handlePlayerState}
-            />
-          )}
+          <Player
+            key={instagram || tiktok ? video.videoId : "youtube"}
+            videoId={video.videoId}
+            startSeconds={video.points[0]?.seconds ?? 0}
+            onReady={handlePlayerReady}
+            onError={handlePlayerError}
+            onRate={handlePlayerRate}
+            onState={handlePlayerState}
+          />
         </div>
       </div>
       <div className="relative flex items-center gap-2 px-1">
-        {instagram ? (
+        {tiktok ? (
+          <a
+            href={`https://www.tiktok.com/player/v1/${video.videoId.split(":")[1]}`}
+            target="_blank"
+            rel="noreferrer"
+            className="ml-1 hover:underline"
+            aria-label="Open on TikTok"
+          >
+            TikTok
+          </a>
+        ) : instagram ? (
           <a
             href={`https://www.instagram.com/p/${video.videoId.split(":")[1]}/`}
             target="_blank"

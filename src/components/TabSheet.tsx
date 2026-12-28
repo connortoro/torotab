@@ -5,6 +5,7 @@ import { TabPlaybackEngine } from "@/lib/audio/playbackEngine";
 import {
   SheetRowLayout,
   buildSheetLayout,
+  sheetNotesByRow,
   getMeasureFontScale,
   rowBeatToX,
   rowXToBeat,
@@ -495,21 +496,23 @@ function drawRow(p: DrawRowParams) {
     const n = rowNotes[i];
     const nx = beatToX(n.startBeat);
     const ny = stringTop + n.stringIndex * stringSpacing;
-    const clippedEndBeat = Math.min(row.endBeat, n.startBeat + n.durationBeats);
+    const carried = n.startBeat < row.startBeat - 0.0001;
+    const duration = n.tiedDurationBeats ?? n.durationBeats;
+    const clippedEndBeat = Math.min(row.endBeat, n.startBeat + duration);
     const endX = beatToX(clippedEndBeat);
 
     const isRinging =
       isActiveRow &&
       playheadBeat >= n.startBeat - 0.02 &&
-      playheadBeat <= n.startBeat + n.durationBeats;
+      playheadBeat <= n.startBeat + duration;
     const isPast =
-      isPastRow || (isActiveRow && playheadBeat > n.startBeat + n.durationBeats);
+      isPastRow || (isActiveRow && playheadBeat > n.startBeat + duration);
 
     const fontScale = getMeasureFontScale(row, n.measureIndex);
     const noteHalfW = (!n.isDead && n.fret >= 10 ? 11.5 : 9.5) * fontScale;
 
-    if (!n.isDead && n.durationBeats >= 0.35 && endX - nx > noteHalfW + 8) {
-      const tailStart = nx + noteHalfW + 1;
+    const tailStart = carried ? nx : nx + noteHalfW + 1;
+    if (!n.isTiedContinuation && !n.isDead && duration >= 0.35 && endX - tailStart > 7) {
       const tailEnd = Math.max(tailStart + 3, endX - 6);
 
       if (isRinging) {
@@ -535,6 +538,7 @@ function drawRow(p: DrawRowParams) {
       }
     }
 
+    if (carried) continue;
     if (
       n.legato &&
       n.legatoFromBeat !== undefined &&
@@ -640,20 +644,23 @@ function drawRow(p: DrawRowParams) {
 
   for (let i = 0; i < rowNotes.length; i++) {
     const n = rowNotes[i];
+    if (n.startBeat < row.startBeat - 0.0001) continue;
+    const duration = n.tiedDurationBeats ?? n.durationBeats;
     const nx = beatToX(n.startBeat);
     const ny = stringTop + n.stringIndex * stringSpacing;
 
     const attackWindow = Math.min(Math.max(n.durationBeats * 0.6, 0.16), 0.34);
     const isHit =
+      !n.isTiedContinuation &&
       isActiveRow &&
       playheadBeat >= n.startBeat - 0.03 &&
       playheadBeat <= n.startBeat + attackWindow;
     const isRinging =
       isActiveRow &&
       playheadBeat >= n.startBeat - 0.02 &&
-      playheadBeat <= n.startBeat + n.durationBeats;
+      playheadBeat <= n.startBeat + duration;
     const isPast =
-      isPastRow || (isActiveRow && playheadBeat > n.startBeat + n.durationBeats);
+      isPastRow || (isActiveRow && playheadBeat > n.startBeat + duration);
 
     const fontScale = getMeasureFontScale(row, n.measureIndex);
     const fontSize = Math.round(13 * fontScale * 2) / 2;
@@ -662,7 +669,7 @@ function drawRow(p: DrawRowParams) {
     const pillW = (isTwoDigit ? 23 : 19) * fontScale;
     const pillH = Math.max(15, 21 * fontScale);
 
-    if (isHit && !n.isTiedContinuation) {
+    if (isHit) {
       // Soft outer halo without Gaussian shadowBlur
       ctx.fillStyle = c.accentGlow;
       drawRoundedRect(
@@ -689,14 +696,12 @@ function drawRow(p: DrawRowParams) {
       ctx.font = `700 ${fontSize}px ${monoFont}`;
       ctx.fillStyle = c.bg;
       ctx.fillText(label, nx, ny + 0.5);
-    } else {
+    } else if (!n.isTiedContinuation) {
       ctx.fillStyle = knockoutBg;
       ctx.fillRect(nx - pillW / 2 + 1, ny - 8, pillW - 2, 16);
 
       ctx.font = `${n.isDead ? "700" : "600"} ${fontSize}px ${monoFont}`;
-      if (n.isTiedContinuation) {
-        ctx.fillStyle = isRinging ? c.noteRinging : c.noteTied;
-      } else if (isRinging) {
+      if (isRinging) {
         ctx.fillStyle = c.noteRinging;
       } else if (isPast) {
         ctx.fillStyle = c.notePast;
@@ -773,23 +778,11 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
 
   // Pre-index notes and chords per row in a single O(N) pass
   const { notesByRow, chordsByRow } = useMemo(() => {
-    const nRows: TabNote[][] = Array.from({ length: rows.length }, () => []);
+    const nRows = sheetNotesByRow(rows, track.notes);
     const cRows: RowChordEntry[][] = Array.from({ length: rows.length }, () => []);
 
     if (rows.length > 0) {
       let rIdx = 0;
-      const notes = track.notes;
-      for (let i = 0; i < notes.length; i++) {
-        const n = notes[i];
-        while (rIdx < rows.length - 1 && n.startBeat >= rows[rIdx].endBeat - 0.001) {
-          rIdx++;
-        }
-        if (n.startBeat >= rows[rIdx].startBeat - 0.001 && n.startBeat < rows[rIdx].endBeat - 0.001) {
-          nRows[rIdx].push(n);
-        }
-      }
-
-      rIdx = 0;
       const chords = track.chords;
       for (let i = 0; i < chords.length; i++) {
         const ch = chords[i];

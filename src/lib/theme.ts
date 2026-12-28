@@ -70,7 +70,6 @@ export interface TabTheme {
     noteUpcoming: string;
     notePast: string;
     noteRinging: string;
-    noteTied: string;
     slurUpcoming: string;
     slurPast: string;
     neckBg: string;
@@ -152,7 +151,6 @@ export const THEMES: Record<ThemeId, TabTheme> = {
       noteUpcoming: "#eceff4",
       notePast: "#68748a",
       noteRinging: "#bad1a6",
-      noteTied: "#525e73",
       slurUpcoming: "#7b89a1",
       slurPast: "#4a5569",
       neckBg: "#181e29",
@@ -233,7 +231,6 @@ export const THEMES: Record<ThemeId, TabTheme> = {
       noteUpcoming: "#f1f5f4",
       notePast: "#627172",
       noteRinging: "#7dd3fc",
-      noteTied: "#4b595a",
       slurUpcoming: "#728787",
       slurPast: "#445253",
       neckBg: "#121a1c",
@@ -314,7 +311,6 @@ export const THEMES: Record<ThemeId, TabTheme> = {
       noteUpcoming: "#f5f2ec",
       notePast: "#736d64",
       noteRinging: "#9fcab5",
-      noteTied: "#57524b",
       slurUpcoming: "#878076",
       slurPast: "#4f4b45",
       neckBg: "#191715",
@@ -395,7 +391,6 @@ export const THEMES: Record<ThemeId, TabTheme> = {
       noteUpcoming: "#e0def4",
       notePast: "#6e6a87",
       noteRinging: "#bae0e7",
-      noteTied: "#54506b",
       slurUpcoming: "#84809e",
       slurPast: "#4c4863",
       neckBg: "#1b1829",
@@ -476,7 +471,6 @@ export const THEMES: Record<ThemeId, TabTheme> = {
       noteUpcoming: "#f3f4f8",
       notePast: "#696f87",
       noteRinging: "#f9a8d4",
-      noteTied: "#4d5269",
       slurUpcoming: "#8187a3",
       slurPast: "#474c61",
       neckBg: "#131521",
@@ -557,7 +551,6 @@ export const THEMES: Record<ThemeId, TabTheme> = {
       noteUpcoming: "#fafafa",
       notePast: "#696970",
       noteRinging: "#a5f3fc",
-      noteTied: "#4d4d54",
       slurUpcoming: "#80808a",
       slurPast: "#47474e",
       neckBg: "#121214",

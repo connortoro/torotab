@@ -4,13 +4,13 @@ export function tabPrompt(link: string) {
   const videoId = performanceId(link);
   const source = videoId
     ? `Source URL: ${link.trim()}\nUse this exact videoId: ${videoId}`
-    : "Source URL: [paste a YouTube or Instagram Reel link here]";
+    : "Source URL: [paste a YouTube, Instagram Reel or TikTok link here]";
   return `Transcribe the guitar performance below and sync it to the original video. Return one downloadable performance.torotab file for me to upload to ToroTab. Do not publish anything.
 
 ${source}
 
 1. Identify the performance
-Resolve the exact recording and check whether it can play in an embedded player. For YouTube, videoId is the bare 11-character video ID. For Instagram, use "instagram:" followed by the case-sensitive shortcode from the public Reel URL. Preserve the full arrangement unless I request an excerpt. For a lesson with speech, repeated demonstrations or different speeds, identify the intended uninterrupted performance. Ask if the passage is ambiguous.
+Resolve the exact recording and check whether it can play in an embedded player. For YouTube, videoId is the bare 11-character video ID. For Instagram, use "instagram:" followed by the case-sensitive shortcode from the public Reel URL. For TikTok, use "tiktok:" followed by the numeric post ID as a string. Preserve the full arrangement unless I request an excerpt. For a lesson with speech, repeated demonstrations or different speeds, identify the intended uninterrupted performance. Ask if the passage is ambiguous.
 
 Work in a temporary directory. Inspect the actual audio and video using available media tools or a file I provide. One option is a temporary Python environment with yt-dlp, imageio-ffmpeg, numpy, scipy and PyGuitarPro. Get FFmpeg with imageio_ffmpeg.get_ffmpeg_exe(). If the link is missing, ask for it. If you cannot access the recording, ask me to attach it and confirm any clip offset. Never guess notes or timestamps. Keep credentials and media out of the output.
 
@@ -42,7 +42,7 @@ score = Path("performance.gp5")
 raw = score.read_bytes()
 sync = json.loads(Path("performance.json").read_text(encoding="utf-8"))
 vid = sync["videoId"]
-assert re.fullmatch(r"[A-Za-z0-9_-]{11}|instagram:[A-Za-z0-9_-]{5,20}", vid)
+assert re.fullmatch(r"[A-Za-z0-9_-]{11}|instagram:[A-Za-z0-9_-]{5,20}|tiktok:[1-9][0-9]{17,19}", vid)
 points = [{"beat": p["beat"], "seconds": p["seconds"]} for p in sync["points"]]
 assert 0 < len(raw) <= 10 * 1024 * 1024
 assert 2 <= len(points) <= 20000 and points[0]["beat"] == 0

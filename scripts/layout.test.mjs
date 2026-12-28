@@ -168,3 +168,17 @@ test("scales fontScale gracefully when a single dense bar exceeds a narrow viewp
   assert.ok(rows[0].measures[0].fontScale >= 0.62);
   assert.ok(Math.abs(rows[0].endX - (64 + 340)) < 1e-6);
 });
+
+test("held notes span rows without repeated frets or extra spacing", () => {
+  const { sheetNotesByRow } = load("../src/lib/tab/layout.ts");
+  const tie = { isTiedContinuation: true };
+  const { song, track } = makeSong([
+    [[3.75, 1, 3, { tiedDurationBeats: 1 }], [3.875, 1, 3, tie]],
+    [[0, 1, 3, tie], [0.25, 1, 3, tie], [0.75, 1, 3]],
+  ]);
+  const rows = buildSheetLayout(song, track, 64, 800, 1);
+  const attacks = [track.notes[0], track.notes.at(-1)];
+  assert.deepEqual(rows, buildSheetLayout(song, { ...track, notes: attacks }, 64, 800, 1));
+  assert.deepEqual(sheetNotesByRow(rows, track.notes), [[attacks[0]], attacks]);
+  assert.equal(track.notes.length, 5);
+});

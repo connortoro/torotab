@@ -67,6 +67,7 @@ function buildMeasureMetric(
   const columns: OnsetColumn[] = [];
   for (let i = 0; i < measureNotes.length; i++) {
     const n = measureNotes[i];
+    if (n.isTiedContinuation && !n.hasBend && !n.slideOut) continue;
     const beat = Math.max(mStart, Math.min(mEnd - ONSET_EPSILON, n.startBeat));
     const isTwoDigit = !n.isDead && n.fret >= 10;
     const halfWidth = isTwoDigit ? TWO_DIGIT_HALF_W : SINGLE_DIGIT_HALF_W;
@@ -231,6 +232,25 @@ function finalizeMeasureLayout(
     ],
     fontScale,
   };
+}
+
+/** Index attacks once, carrying their sustain lines across row breaks. */
+export function sheetNotesByRow(rows: SheetRowLayout[], notes: TabNote[]): TabNote[][] {
+  const result: TabNote[][] = rows.map(() => []);
+  let row = 0;
+  for (const note of notes) {
+    if (note.isTiedContinuation && !note.hasBend && !note.slideOut) continue;
+    while (row < rows.length && note.startBeat >= rows[row].endBeat - ONSET_EPSILON) row++;
+    if (row === rows.length) break;
+    result[row].push(note);
+    if (note.tiedDurationBeats) {
+      const end = note.startBeat + note.tiedDurationBeats;
+      for (let i = row + 1; i < rows.length && rows[i].startBeat < end - ONSET_EPSILON; i++) {
+        result[i].push(note);
+      }
+    }
+  }
+  return result;
 }
 
 /**

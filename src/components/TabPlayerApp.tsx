@@ -48,7 +48,7 @@ import {
   ThemeId,
   applyThemeCssVars,
 } from "@/lib/theme";
-import { PerformanceVideo, validVideo } from "@/lib/videoSync";
+import { PerformanceVideo, validVideo, youtubeIdPattern } from "@/lib/videoSync";
 import { FretboardView } from "./FretboardView";
 import { TabSearchModal } from "./TabSearchModal";
 import { PerformancePanel } from "./PerformancePanel";
@@ -367,10 +367,11 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
   );
   const [backing, setBacking] = useState(DEFAULT_BACKING);
   const [trackIndex, setTrackIndex] = useState(initialTrackIdx);
-  const [videoStatus, setVideoStatus] = useState<"loading" | "ready" | "off">(
+  const [videoStatus, setVideoStatus] = useState<"loading" | "ready" | "fixedRate" | "off">(
     () => (initialBundle?.videos?.length ? "loading" : "off")
   );
-  const videoReady = videoStatus === "ready";
+  const fixedRate = videoStatus === "fixedRate";
+  const videoReady = videoStatus === "ready" || fixedRate;
   const [isPlaying, setIsPlaying] = useState(false);
   const [loadingSounds, setLoadingSounds] = useState(false);
 
@@ -383,6 +384,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
 
   const [isLoading, setIsLoading] = useState(() => !initialBundle?.song);
   const [isSwitchingTab, setIsSwitchingTab] = useState(false);
+  const [playQueued, setPlayQueued] = useState(false);
   const playbackPending = isLoading || isSwitchingTab || videoStatus === "loading";
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -461,17 +463,12 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
     let lastCur = "";
     let lastTot = "";
     let lastAriaBeat = -1;
-    let lastPlaying = engine.getIsPlaying();
 
     const syncDom = () => {
       rafId = 0;
       if (disposed) return;
 
       const playing = engine.getIsPlaying();
-      if (playing !== lastPlaying) {
-        lastPlaying = playing;
-        setIsPlaying(playing);
-      }
 
       const beat = engine.getCurrentBeat();
       const curSec = engine.getCurrentTimeSec();
@@ -517,8 +514,11 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
     };
 
     const scheduleSync = () => {
-      if (disposed || rafId !== 0) return;
-      rafId = requestAnimationFrame(syncDom);
+      if (disposed) return;
+      // A blocked play can start and stop before the first animation frame.
+      // Reflect both transport events even when the DOM updates are batched.
+      setIsPlaying(engine.getIsPlaying());
+      if (rafId === 0) rafId = requestAnimationFrame(syncDom);
     };
 
     const unsub = engine.subscribe(scheduleSync);
@@ -613,11 +613,12 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
             100
           : 1.0;
 
-      const nextBeat =
+      const rawBeat =
         typeof options?.currentBeat === "number" &&
         Number.isFinite(options.currentBeat)
           ? Math.max(0, Math.min(loaded.totalBeats, options.currentBeat))
           : 0;
+      const nextBeat = rawBeat >= loaded.totalBeats - 0.1 ? 0 : rawBeat;
 
       engine.loadSong(loaded, validTrack);
       engine.setLoop(false);
@@ -668,7 +669,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
       }
     ) => {
       const hasYouTube = bundle.videos.some(
-        (v) => !v.videoId.startsWith("instagram:")
+        (v) => youtubeIdPattern.test(v.videoId)
       );
       if (hasYouTube) void preloadYouTubeApi();
 
@@ -694,6 +695,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
   const loadLibraryTab = useCallback(
     async (tab: StoredTabMeta) => {
       const seq = ++loadSeqRef.current;
+      setPlayQueued(false);
       setSearchOpen(false);
       setError(null);
       setUploadNotice(null);
@@ -792,7 +794,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
     }
     if (initialBundle) {
       seedTabBundle(initialBundle);
-      if (initialBundle.videos.some((v) => !v.videoId.startsWith("instagram:"))) {
+      if (initialBundle.videos.some((v) => youtubeIdPattern.test(v.videoId))) {
         void preloadYouTubeApi();
       }
     }
@@ -836,11 +838,12 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
                 Math.max(0.25, Math.min(1.5, session.tempoScale)) * 100
               ) / 100
             : 1.0;
-        const nextBeat =
+        const rawBeat =
           typeof session?.currentBeat === "number" &&
           Number.isFinite(session.currentBeat)
             ? Math.max(0, Math.min(loaded.totalBeats, session.currentBeat))
             : 0;
+        const nextBeat = rawBeat >= loaded.totalBeats - 0.1 ? 0 : rawBeat;
 
         if (validTrack !== trackIndexRef.current) {
           trackIndexRef.current = validTrack;
@@ -1115,7 +1118,11 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
   );
 
   const togglePlay = useCallback(() => {
-    if (!song || playbackPending) return;
+    if (playbackPending) {
+      setPlayQueued(queued => !queued);
+      return;
+    }
+    if (!song) return;
     setError(null);
     void engine
       .togglePlay()
@@ -1136,6 +1143,18 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
       persistSession({ currentBeat: engine.getCurrentBeat() });
     }
   }, [engine, persistSession, playbackPending, song, videoReady]);
+
+  // Space can arrive before the saved song or its iframe is ready. Only
+  // consume the request after both have loaded, and never pause a native start.
+  useEffect(() => {
+    if (!playQueued) return;
+    if (error || upload || searchOpen) {
+      setPlayQueued(false);
+    } else if (!playbackPending) {
+      setPlayQueued(false);
+      if (song && !engine.getIsPlaying()) togglePlay();
+    }
+  }, [playQueued, playbackPending, error, upload, searchOpen, engine, song, togglePlay]);
 
   const restart = useCallback(() => {
     if (!song) return;
@@ -1246,7 +1265,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
 
       if (e.code === "Space") {
         e.preventDefault();
-        togglePlay();
+        if (!e.repeat) togglePlay();
       } else if (e.code === "ArrowLeft" && song) {
         e.preventDefault();
         handleSeek(Math.max(0, engine.getCurrentBeat() - 4));
@@ -1577,18 +1596,18 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
             <button
               type="button"
               onClick={togglePlay}
-              disabled={!song || playbackPending}
+              disabled={!song && !playbackPending}
               aria-label={
-                loadingSounds
-                  ? "Cancel playback while sounds load"
+                playQueued || loadingSounds
+                  ? "Cancel pending playback"
                   : isPlaying
                     ? "Pause"
                     : "Play"
               }
-              title={isPlaying ? "Pause (Space)" : "Play (Space)"}
+              title={playQueued ? "Cancel pending playback (Space)" : isPlaying ? "Pause (Space)" : "Play (Space)"}
               className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-amber text-ink-0 transition-[background-color,transform] duration-150 hover:bg-amber-hi active:scale-95 disabled:bg-ink-2 disabled:text-fg-3 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber focus-visible:ring-offset-2 focus-visible:ring-offset-ink-1"
             >
-              {loadingSounds || playbackPending ? (
+              {loadingSounds || playQueued ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : isPlaying ? (
                 <PauseGlyph />
@@ -1736,6 +1755,8 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
                 className="studio-slider w-20 shrink-0 sm:w-24"
                 min={25}
                 max={150}
+                disabled={fixedRate}
+                title={fixedRate ? "TikTok videos play at 1×" : undefined}
                 step={videoReady ? 25 : 5}
                 value={Math.round(tempoScale * 100)}
                 aria-valuetext={`${Math.round(tempoScale * 100)}%`}

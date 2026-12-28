@@ -41,6 +41,9 @@ test("bundle upload preserves score and links, rejects incomplete or conflicting
   const changed = structuredClone(reel);
   changed.points[0].seconds = 0;
   assert.equal((await upload(changed)).status, 400);
-  assert.deepEqual(await store.getVideos(tab.id), [video, reel]);
+  const tiktok = { ...video, videoId: "tiktok:1234567890123456789" };
+  assert.equal((await (await upload(tiktok)).json()).tab.videoCount, 3);
+  assert.equal((await (await upload(tiktok)).json()).alreadyExists, true);
+  assert.deepEqual(await store.getVideos(tab.id), [video, reel, tiktok]);
   assert.equal((await store.listTabs()).length, 1);
 });

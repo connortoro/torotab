@@ -65,8 +65,8 @@ export function UploadModal({ initial, accept, onClose, onLocal, onSave }: {
       <section className="space-y-3 border-t border-line pt-5">
         <h3 className="font-semibold text-fg-0">Turn a video into a synced tab</h3>
         <p className="text-xs leading-5">Add a video link, then copy the instructions into an AI assistant that can analyze video, run Python and create files. If it can’t open the link, attach the recording.</p>
-        <input type="url" aria-label="Video URL for prompt" placeholder="YouTube or Instagram Reel link (optional)" value={link} onChange={e => { setLink(e.target.value); setCopy("Copy full prompt"); }} className="w-full rounded-lg border border-line bg-black/20 p-3" />
-        {invalid && <p role="alert">Use a direct YouTube or Instagram Reel link.</p>}
+        <input type="url" aria-label="Video URL for prompt" placeholder="YouTube, Instagram Reel or TikTok link (optional)" value={link} onChange={e => { setLink(e.target.value); setCopy("Copy full prompt"); }} className="w-full rounded-lg border border-line bg-black/20 p-3" />
+        {invalid && <p role="alert">Use a direct YouTube, Instagram Reel or TikTok link.</p>}
         <button disabled={invalid} className="flex items-center gap-2 text-amber disabled:opacity-40" onClick={async () => {
           try { await navigator.clipboard.writeText(prompt); setCopy("Prompt copied"); }
           catch { setCopy("Copy manually below"); }

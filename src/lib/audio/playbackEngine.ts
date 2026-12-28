@@ -4,11 +4,14 @@ import { GuitarTone, Instrument, instrumentFor, isGuitar } from "../tab/instrume
 import type { TabSong, TabTrack } from "../tab/types";
 
 // Match the iframe event codes without requiring the YouTube script for native video.
-export enum PlayerState { UNSTARTED = -1, ENDED = 0, PLAYING = 1, PAUSED = 2, CUED = 5 }
+export enum PlayerState { UNSTARTED = -1, ENDED = 0, PLAYING = 1, PAUSED = 2, BUFFERING = 3, CUED = 5 }
 
 export type PerformancePlayer = Pick<YT.Player,
-  "getCurrentTime" | "getPlayerState" | "playVideo" | "pauseVideo" | "seekTo" | "setPlaybackRate"
-> & Partial<Pick<YT.Player, "cueVideoById" | "getVideoData">>;
+  "getCurrentTime" | "getPlayerState" | "playVideo" | "pauseVideo" | "seekTo"
+> & Partial<Pick<YT.Player, "setPlaybackRate" | "cueVideoById" | "getVideoData">> & {
+  /** getCurrentTime already advances between player events. */
+  interpolatesTime?: boolean;
+};
 
 export const DEFAULT_BACKING = .25;
 
@@ -208,7 +211,7 @@ export class TabPlaybackEngine {
   }
 
   private pushPlayerRate(rate: number) {
-    if (!this.player) return;
+    if (!this.player?.setPlaybackRate) return;
     this.pendingRate = { rate, until: performance.now() + 800 };
     this.player.setPlaybackRate(rate);
   }
@@ -238,11 +241,11 @@ export class TabPlaybackEngine {
     const seconds = raw - this.offset;
     // The iframe can report the old position briefly after seekTo, especially
     // at a loop boundary. Hold the requested beat until the seek is acknowledged.
-    if (this.pendingSeek && performance.now() < this.pendingSeek.until &&
+    if (!this.player!.interpolatesTime && this.pendingSeek && performance.now() < this.pendingSeek.until &&
         Math.abs(seconds - this.pendingSeek.seconds) > .35) return this.pendingSeek.seconds;
     this.pendingSeek = null;
 
-    if (this.isPlaying && this.player!.getPlayerState() === PlayerState.PLAYING) {
+    if (this.isPlaying && !this.player!.interpolatesTime && this.player!.getPlayerState() === PlayerState.PLAYING) {
       const now = performance.now();
       if (raw !== this.lastVideoRawTime || this.lastVideoSampleAt === 0) {
         this.lastVideoRawTime = raw;

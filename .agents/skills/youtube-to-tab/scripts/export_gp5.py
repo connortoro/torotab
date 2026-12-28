@@ -18,6 +18,7 @@ def duration(beats):
 def export(score, out):
     video = score["videoId"]
     url = (f"https://www.instagram.com/reel/{video[10:]}/" if video.startswith("instagram:")
+           else f"https://www.tiktok.com/player/v1/{video[7:]}" if video.startswith("tiktok:")
            else f"https://www.youtube.com/watch?v={video}")
     song = m.Song(title=score["title"], artist=score["artist"], tempo=score["bpm"],
                   notice=[url])
