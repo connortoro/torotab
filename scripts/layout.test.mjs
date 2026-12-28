@@ -137,11 +137,13 @@ test("expands dense bars onto fewer measures per row and enforces same-string an
   const rows = buildSheetLayout(song, track, 64, 1300, 4);
   assert.equal(rows.length, 2);
 
-  // Triplet bar is wider than its neighboring normal bar and keeps legato digits non-overlapping
+  // Wrap before the triplets would squeeze neighboring bars.
   const row0 = rows[0];
   const mNormal = row0.measures[0];
   const mTriplet = row0.measures[1];
-  assert.ok(mTriplet.width > mNormal.width * 1.5);
+  assert.equal(mNormal.width, 650);
+  assert.equal(mTriplet.width, mNormal.width);
+  assert.deepEqual(rows[1].measures.map(m => m.width), [650, 650]);
 
   const leg0 = rowBeatToX(row0, 4 + 2.5);
   const leg1 = rowBeatToX(row0, 4 + 2.5 + 1 / 6);
@@ -151,6 +153,50 @@ test("expands dense bars onto fewer measures per row and enforces same-string an
   const bendX = rowBeatToX(row0, 4 + 1.0);
   const aboveX = rowBeatToX(row0, 4 + 1.5);
   assert.ok(aboveX - bendX >= 43 - 1e-6);
+});
+
+test("shares one beat grid across slides, rests, and different fret widths", () => {
+  const { song, track } = makeSong([
+    [[0, 1, 4, { slideOut: "shift" }], [0.25, 1, 5]],
+    [[0, 1, 12]],
+    [],
+    [[1, 3, 2]],
+    [[0, 0, 3]],
+  ]);
+  const rows = buildSheetLayout(song, track, 64, 1650, 4);
+  assert.deepEqual(rows.map(r => r.measures.length), [3, 2]);
+  const beatWidth = rowBeatToX(rows[0], 1) - rowBeatToX(rows[0], 0);
+  for (const row of rows) {
+    for (const m of row.measures) {
+      assert.equal(m.width, 550);
+      const start = m.measure.startBeat;
+      const x = rowBeatToX(row, start);
+      assert.equal(rowBeatToX(row, start + 1) - x, beatWidth);
+      assert.equal(rowXToBeat(row, x), start);
+    }
+  }
+  assert.ok(rowBeatToX(rows[0], 0.25) - rowBeatToX(rows[0], 0) >= 32);
+});
+
+test("keeps short measures proportional to their beat count", () => {
+  const { song, track } = makeSong([[], []]);
+  song.measures[1].durationBeats = 2;
+  song.measures[1].timeSignature = [2, 4];
+  song.totalBeats = 6;
+  const [row] = buildSheetLayout(song, track, 64, 900, 2);
+  assert.equal(row.endX, 964);
+  const twoBeats = rowBeatToX(row, 2) - rowBeatToX(row, 0);
+  assert.ok(Math.abs(row.endX - rowBeatToX(row, 4) - twoBeats) < 1e-6);
+});
+
+test("wraps ordinary bars before they get cramped without shrinking mobile text", () => {
+  const { song, track } = makeSong(Array(4).fill([[0, 0, 1]]));
+  const rows = buildSheetLayout(song, track, 64, 1200, 4);
+  assert.deepEqual(rows.map(r => r.measures.length), [3, 1]);
+  assert.equal(rows[1].measures[0].width, 400);
+  const narrow = buildSheetLayout(song, track, 64, 270, 4);
+  assert.equal(narrow.length, 4);
+  assert.ok(narrow.every(row => row.measures[0].fontScale === 1));
 });
 
 test("scales fontScale gracefully when a single dense bar exceeds a narrow viewport", () => {
