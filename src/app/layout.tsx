@@ -6,7 +6,9 @@ import "@fontsource/atkinson-hyperlegible/latin-700.css";
 import "@fontsource-variable/fraunces";
 import "@fontsource-variable/fraunces/wght-italic.css";
 import "@fontsource-variable/space-grotesk";
-import "@fontsource-variable/nunito";
+import "@fontsource/almendra/latin-700.css";
+import "@fontsource/barlow-condensed/latin-700.css";
+import "@fontsource-variable/doto";
 import "./globals.css";
 import "./themes.css";
 

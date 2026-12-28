@@ -9,6 +9,7 @@ import { YouTubePlayer, preloadYouTubeApi } from "./YouTubePlayer";
 const button =
   "inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1.5 hover:bg-fg-0/10 disabled:opacity-40";
 const field = "min-w-0 rounded-md border border-line bg-ink-1 px-2 py-1.5 text-fg-0";
+const VIDEO_PADDING = 6;
 const MIN_VIDEO_HEIGHT = 140;
 const DEFAULT_VIDEO_HEIGHT = 200;
 
@@ -46,7 +47,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
   const [maxHeight, setMaxHeight] = useState(DEFAULT_VIDEO_HEIGHT);
   const [defaultHeight, setDefaultHeight] = useState(DEFAULT_VIDEO_HEIGHT);
   const [isResizing, setIsResizing] = useState(false);
-  const frame = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const drag = useRef<{ y: number; height: number } | null>(null);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
@@ -168,12 +169,16 @@ export const PerformancePanel = React.memo(function PerformancePanel({
   activeVideoRef.current = video;
 
   useEffect(() => {
-    const el = frame.current;
-    if (!el || collapsed) return;
+    // Measure available space, not the shrink-wrapped player, so dragging
+    // can grow the video again after it has been made smaller.
+    const el = panel.current;
+    const container = el?.parentElement;
+    if (!el || !container || collapsed) return;
     const measure = () => {
+      const availableWidth = container.clientWidth - (el.offsetWidth - el.clientWidth) - VIDEO_PADDING * 2;
       const limit = video && !youtubeIdPattern.test(video.videoId)
         ? window.innerHeight * 0.56
-        : Math.min((el.clientWidth * 9) / 16, window.innerHeight * 0.56);
+        : Math.min((availableWidth * 9) / 16, window.innerHeight * 0.56);
       setMaxHeight(Math.max(MIN_VIDEO_HEIGHT, Math.floor(limit)));
       setDefaultHeight(
         Math.min(DEFAULT_VIDEO_HEIGHT, Math.round(window.innerHeight * 0.22))
@@ -181,7 +186,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(el);
+    observer.observe(container);
     window.addEventListener("resize", measure, { passive: true });
     return () => {
       observer.disconnect();
@@ -342,68 +347,75 @@ export const PerformancePanel = React.memo(function PerformancePanel({
 
   return (
     <section
+      ref={panel}
       data-performance
-      className="paper-card sticky top-2 z-20 overflow-hidden rounded-xl border border-line bg-ink-1 text-xs text-fg-1 shadow-md"
+      className="paper-card sticky top-2 z-20 w-fit max-w-full self-center overflow-hidden rounded-xl border border-line bg-ink-1 text-xs text-fg-1 shadow-md"
       style={{ contain: "layout style" }}
     >
-      <div ref={frame} hidden={collapsed}>
-        <div
-          className={`mx-auto max-w-full ${isResizing ? "pointer-events-none" : ""}`}
-          style={{ height: videoHeight, width: (videoHeight * 16) / 9 }}
-        >
-          <Player
-            key={instagram || tiktok ? video.videoId : "youtube"}
-            videoId={video.videoId}
-            startSeconds={video.points[0]?.seconds ?? 0}
-            onReady={handlePlayerReady}
-            onError={handlePlayerError}
-            onRate={handlePlayerRate}
-            onState={handlePlayerState}
-          />
-        </div>
+      <div
+        className={`video-frame ${isResizing ? "pointer-events-none" : ""}`}
+        hidden={collapsed}
+        style={{
+          padding: VIDEO_PADDING,
+          height: videoHeight + VIDEO_PADDING * 2,
+          width: (videoHeight * 16) / 9 + VIDEO_PADDING * 2,
+          maxWidth: "100%",
+        }}
+      >
+        <Player
+          key={instagram || tiktok ? video.videoId : "youtube"}
+          videoId={video.videoId}
+          startSeconds={video.points[0]?.seconds ?? 0}
+          onReady={handlePlayerReady}
+          onError={handlePlayerError}
+          onRate={handlePlayerRate}
+          onState={handlePlayerState}
+        />
       </div>
-      <div className="relative flex items-center gap-2 px-1">
-        {tiktok ? (
-          <a
-            href={`https://www.tiktok.com/player/v1/${video.videoId.split(":")[1]}`}
-            target="_blank"
-            rel="noreferrer"
-            className="ml-1 hover:underline"
-            aria-label="Open on TikTok"
-          >
-            TikTok
-          </a>
-        ) : instagram ? (
-          <a
-            href={`https://www.instagram.com/p/${video.videoId.split(":")[1]}/`}
-            target="_blank"
-            rel="noreferrer"
-            aria-label="Open on Instagram"
-          >
-            <Instagram className="ml-1 text-pink-500" size={18} />
-          </a>
-        ) : (
-          <Youtube className="ml-1 text-red-500" size={18} />
-        )}
-        {videos && videos.length > 1 && (
-          <select
-            className={field}
-            aria-label="Performance"
-            value={index}
-            onChange={(e) => {
-              engine.pause();
-              onStatus("loading");
-              setError("");
-              setIndex(Number(e.target.value));
-            }}
-          >
-            {videos.map((v, i) => (
-              <option key={v.videoId} value={i}>
-                Video {i + 1}
-              </option>
-            ))}
-          </select>
-        )}
+      <div className={`flex items-center gap-1 px-1 ${collapsed ? "" : "@container"}`}>
+        <div className={`flex items-center gap-1 ${collapsed ? "" : "min-w-0 flex-1"}`}>
+          {tiktok ? (
+            <a
+              href={`https://www.tiktok.com/player/v1/${video.videoId.split(":")[1]}`}
+              target="_blank"
+              rel="noreferrer"
+              className="ml-1 hover:underline"
+              aria-label="Open on TikTok"
+            >
+              TikTok
+            </a>
+          ) : instagram ? (
+            <a
+              href={`https://www.instagram.com/p/${video.videoId.split(":")[1]}/`}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Open on Instagram"
+            >
+              <Instagram className="ml-1 text-pink-500" size={18} />
+            </a>
+          ) : (
+            <Youtube className="ml-1 text-red-500" size={18} />
+          )}
+          {videos && videos.length > 1 && (
+            <select
+              className={field}
+              aria-label="Performance"
+              value={index}
+              onChange={(e) => {
+                engine.pause();
+                onStatus("loading");
+                setError("");
+                setIndex(Number(e.target.value));
+              }}
+            >
+              {videos.map((v, i) => (
+                <option key={v.videoId} value={i}>
+                  Video {i + 1}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
         {!collapsed && maxHeight > MIN_VIDEO_HEIGHT && (
           <div
             role="separator"
@@ -415,7 +427,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
             aria-valuetext={`${videoHeight} pixels high`}
             title="Drag to resize · Double-click to reset"
             tabIndex={0}
-            className="group absolute left-1/2 grid h-full w-20 -translate-x-1/2 cursor-ns-resize touch-none select-none place-items-center rounded-md focus-visible:outline-amber"
+            className="group grid h-7 w-10 shrink-0 cursor-ns-resize touch-none select-none place-items-center rounded-md focus-visible:outline-amber"
             onPointerDown={(e) => {
               if (e.button !== 0 || !e.isPrimary) return;
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -440,24 +452,28 @@ export const PerformancePanel = React.memo(function PerformancePanel({
               e.preventDefault();
             }}
           >
-            <span className="h-1 w-10 rounded-full bg-fg-2/60 group-hover:bg-amber group-focus-visible:bg-amber group-active:bg-amber" />
+            <span className="h-1 w-full rounded-full bg-fg-2/60 group-hover:bg-amber group-focus-visible:bg-amber group-active:bg-amber" />
           </div>
         )}
-        <button
-          className={button + " ml-auto"}
-          aria-expanded={!collapsed}
-          onClick={() => setCollapsed(!collapsed)}
-        >
-          {collapsed ? (
-            <>
-              Show video <ChevronDown size={16} />
-            </>
-          ) : (
-            <>
-              Collapse video <ChevronUp size={16} />
-            </>
-          )}
-        </button>
+        <div className="flex flex-1 justify-end whitespace-nowrap">
+          <button
+            className={button}
+            aria-label={collapsed ? "Show video" : "Collapse video"}
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed(!collapsed)}
+          >
+            {collapsed ? (
+              <>
+                Show video <ChevronDown size={16} />
+              </>
+            ) : (
+              <>
+                <span>Collapse<span className="hidden @[300px]:inline"> video</span></span>
+                <ChevronUp size={16} />
+              </>
+            )}
+          </button>
+        </div>
       </div>
       {error && (
         <p role="alert" className="p-1 text-alert">

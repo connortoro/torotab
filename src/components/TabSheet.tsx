@@ -301,7 +301,7 @@ function drawRow(p: DrawRowParams) {
   const folio = themeId === "folio";
   const pulse = themeId === "pulse";
   const dusk = themeId === "dusk";
-  const rowRadius = folio || pulse ? 0 : dusk ? 22 : 10;
+  const rowRadius = folio || dusk ? 16 : pulse ? 5 : 10;
   const noteRadius = pulse ? 0 : dusk || folio ? 12 : 3;
 
   // Clip row contents to rounded sheet card
@@ -340,7 +340,20 @@ function drawRow(p: DrawRowParams) {
 
   if (isActiveRow) {
     ctx.fillStyle = c.accent;
-    ctx.fillRect(0, rowY, 3, ROW_HEIGHT);
+    if (folio) {
+      // A short ribbon marks the current staff.
+      const center = GUTTER_WIDTH / 2;
+      ctx.beginPath();
+      ctx.moveTo(center - 20, rowY);
+      ctx.lineTo(center + 20, rowY);
+      ctx.lineTo(center + 20, rowY + 32);
+      ctx.lineTo(center, rowY + 27);
+      ctx.lineTo(center - 20, rowY + 32);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.fillRect(0, rowY, 3, ROW_HEIGHT);
+    }
   }
 
   ctx.strokeStyle = c.gutterBorder;
@@ -350,16 +363,11 @@ function drawRow(p: DrawRowParams) {
   ctx.lineTo(GUTTER_WIDTH - 0.5, rowY + ROW_HEIGHT);
   ctx.stroke();
 
-  if (folio) {
-    ctx.fillStyle = c.gutterBorder;
-    ctx.fillRect(GUTTER_WIDTH - 4, rowY, 1, ROW_HEIGHT);
-  }
-
-  ctx.font = folio ? 'italic 600 14px "Fraunces Variable", serif' : `600 11px ${monoFont}`;
+  ctx.font = folio ? '700 16px Almendra, serif' : `600 11px ${monoFont}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = isActiveRow ? c.accent : c.barNum;
-  ctx.fillText(folio ? "Tab." : "TAB", GUTTER_WIDTH / 2, rowY + 18);
+  ctx.fillStyle = !isActiveRow ? c.barNum : folio ? c.rowActiveBg : c.accent;
+  ctx.fillText(folio ? "Tab." : "TAB", GUTTER_WIDTH / 2, rowY + (folio ? 15 : 18));
 
   const tuningTextColor = isActiveRow ? c.tuningActiveText : c.tuningText;
   for (let s = 0; s < numStrings; s++) {
@@ -402,8 +410,10 @@ function drawRow(p: DrawRowParams) {
   for (let mIdx = 0; mIdx < row.measures.length; mIdx++) {
     const ml = row.measures[mIdx];
     const bx = Math.round(ml.xStart) + 0.5;
-    ctx.moveTo(bx, rowY + 12);
-    ctx.lineTo(bx, stringBottom + 6);
+    if (!folio || mIdx > 0) {
+      ctx.moveTo(bx, rowY + 12);
+      ctx.lineTo(bx, stringBottom + 6);
+    }
     if (mIdx === row.measures.length - 1) {
       const endBx = Math.round(ml.xEnd) + 0.5;
       ctx.moveTo(endBx, rowY + 12);
@@ -645,9 +655,19 @@ function drawRow(p: DrawRowParams) {
 
     ctx.fillStyle = c.accent;
     ctx.beginPath();
-    ctx.moveTo(playheadX - 5, rowY + 1);
-    ctx.lineTo(playheadX + 5, rowY + 1);
-    ctx.lineTo(playheadX, rowY + 7.5);
+    if (dusk) {
+      // Match the four-point star in the fret inlays.
+      ctx.moveTo(playheadX, rowY);
+      for (const [dx, dy] of [[6, 6], [0, 12], [-6, 6], [0, 0]]) {
+        ctx.quadraticCurveTo(playheadX, rowY + 6, playheadX + dx, rowY + dy);
+      }
+    } else if (pulse) {
+      ctx.rect(playheadX - 4, rowY, 8, 5);
+    } else {
+      ctx.moveTo(playheadX - 5, rowY + 1);
+      ctx.lineTo(playheadX + 5, rowY + 1);
+      ctx.lineTo(playheadX, rowY + 7.5);
+    }
     ctx.closePath();
     ctx.fill();
   }
@@ -754,17 +774,15 @@ function drawRow(p: DrawRowParams) {
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  if (folio) {
-    ctx.fillStyle = ctx.strokeStyle;
-    ctx.fillRect(0, rowY + 3, width, 1);
-    ctx.fillRect(0, rowY + ROW_HEIGHT - 4, width, 1);
-  } else if (pulse) {
-    ctx.fillStyle = isActiveRow ? c.accent : c.barNum;
-    for (const x of [0, width - 11]) {
-      for (const y of [rowY, rowY + ROW_HEIGHT - 2]) {
-        ctx.fillRect(x, y, 11, 2);
-        ctx.fillRect(x === 0 ? 0 : width - 2, y === rowY ? y : y - 9, 2, 11);
-      }
+  if (pulse) {
+    // Four step lights track progress through the current measure.
+    const measure = isActiveRow && row.measures.find(({ measure: m }) =>
+      playheadBeat >= m.startBeat && playheadBeat < m.startBeat + m.durationBeats
+    )?.measure;
+    const phase = measure ? (playheadBeat - measure.startBeat) / measure.durationBeats : -1;
+    for (let step = 0; step < 4; step++) {
+      ctx.fillStyle = phase >= step / 4 ? c.accent : c.beatTick;
+      ctx.fillRect(GUTTER_WIDTH / 2 - 13 + step * 7, rowY + 29, 5, 2);
     }
   }
 }

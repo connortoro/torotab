@@ -201,7 +201,7 @@ export const FretboardView: React.FC<FretboardViewProps> = React.memo(function F
       sctx.fillStyle = c.inlay;
       const inlay = (x: number, y: number) => {
         if (theme.id === "pulse") {
-          sctx.fillRect(x - 5, y - 2, 10, 4);
+          for (const dx of [-4, 0, 4]) sctx.fillRect(x + dx - 1, y - 2, 2, 4);
         } else if (theme.id === "folio" || theme.id === "dusk") {
           const waist = theme.id === "folio" ? 2.5 : 1.2;
           sctx.beginPath();
@@ -282,6 +282,9 @@ export const FretboardView: React.FC<FretboardViewProps> = React.memo(function F
       sctx.stroke();
     }
 
+    // When two-digit labels would touch, keep the numbers at the inlays.
+    const compactRuler = theme.id !== "nord" &&
+      Math.abs(getFretCenterX(NUM_FRETS) - getFretCenterX(NUM_FRETS - 1)) < 16;
     const activeByString = new Map<number, BoardMarker>();
     const activeFrets = new Set<number>();
     const nextNotes: BoardMarker[] = [];
@@ -463,6 +466,14 @@ export const FretboardView: React.FC<FretboardViewProps> = React.memo(function F
       ctx.font = `500 11px ${monoFont}`;
       for (let f = 0; f <= NUM_FRETS; f++) {
         const cx = getFretCenterX(f);
+        if (
+          compactRuler && f > 0 &&
+          (f === 1 || (!SINGLE_INLAYS.has(f + track.capo) && !DOUBLE_INLAYS.has(f + track.capo)))
+        ) {
+          ctx.fillStyle = activeFrets.has(f) ? c.accent : c.gutterBorder;
+          ctx.fillRect(Math.round(cx), rulerY - 2, 1, 4);
+          continue;
+        }
         ctx.fillStyle = activeFrets.has(f) ? c.accent : c.rulerText;
         ctx.fillText(String(f), cx, rulerY);
       }

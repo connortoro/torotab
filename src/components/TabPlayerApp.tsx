@@ -456,7 +456,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
     [engine]
   );
 
-  const traceProgressRef = useRef<SVGPathElement>(null);
+  const traceProgressRef = useRef<HTMLDivElement>(null);
 
   // Zero-re-render dock playhead telemetry loop (updates DOM directly, 0% CPU when idle!)
   useEffect(() => {
@@ -498,7 +498,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
 
       if (traceProgressRef.current && song?.totalBeats) {
         const progress = Math.min(1, Math.max(0, beat / song.totalBeats));
-        traceProgressRef.current.style.clipPath = `inset(0 ${100 - progress * 100}% 0 0)`;
+        traceProgressRef.current.style.setProperty("--position", `${progress * 100}%`);
       }
 
       const roundedBeat = Math.round(beat);
