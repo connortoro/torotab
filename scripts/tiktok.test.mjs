@@ -225,12 +225,38 @@ test("TikTok deprecated onError(1) before onPlayerError(3001/3002) never kills t
   emit("onPlayerError", { errorCode: 3001, errorType: "PLAYBACK_ERROR" });
   assert.equal(errors.length, 1);
 
-  // Fatal code 2005 (rate limit) still disconnects after onError(1).
+  // Fatal code 2005 (rate limit) still disconnects after onError(1) with a rate-limit message.
   emit("onError", 1);
   emit("onPlayerError", { errorCode: 2005, errorType: "TOO_MANY_REQUESTS" });
   assert.equal(errors.length, 2);
   assert.equal(errors[1].fatal, true);
+  assert.match(errors[1].message, /rate-limited/i);
   assert.equal(player, null);
+  assert.equal(frame.src, undefined);
+});
+
+test("TikTok 2005 rate limit on localhost points to torotab.localhost", t => {
+  const bus = Object.assign(new EventTarget(), {
+    setTimeout,
+    location: { protocol: "http:", hostname: "localhost", port: "3000" },
+  });
+  globalThis.window = bus;
+  const source = { postMessage() {} };
+  const frame = { contentWindow: source, removeAttribute(key) { delete this[key]; } };
+  const errors = [];
+  const disconnect = connectTikTok(frame, { current: {
+    videoId,
+    onReady() {},
+    onState() {},
+    onError(message, fatal = false) { errors.push({ message, fatal }); },
+  } });
+  t.after(() => { disconnect(); delete globalThis.window; });
+  bus.dispatchEvent(Object.assign(new Event("message"), {
+    origin, source, data: { "x-tiktok-player": true, type: "onPlayerError", value: { errorCode: 2005, errorType: "TOO_MANY_REQUESTS" } },
+  }));
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].fatal, true);
+  assert.match(errors[0].message, /http:\/\/torotab\.localhost:3000/);
   assert.equal(frame.src, undefined);
 });
 

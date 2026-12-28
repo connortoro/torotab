@@ -130,9 +130,18 @@ export function connectTikTok(frame: HTMLIFrameElement, events: { current: Props
     frame.removeAttribute("src");
   }
 
-  function fail() {
+  function rateLimitMessage() {
+    const loc = window.location;
+    if (loc && /^(localhost|127\.0\.0\.1|\[?::1\]?)$/i.test(loc.hostname)) {
+      const alt = `${loc.protocol}//torotab.localhost${loc.port ? `:${loc.port}` : ""}`;
+      return `TikTok rate-limits localhost embeds. Open ${alt} to sync. Play will use the tab’s instruments.`;
+    }
+    return "TikTok rate-limited this embed. Allow cross-site referrers or try again later. Play will use the tab’s instruments.";
+  }
+
+  function fail(message = "TikTok video unavailable. Play will use the tab’s instruments.") {
     disconnect();
-    events.current.onError("TikTok video unavailable. Play will use the tab’s instruments.", true);
+    events.current.onError(message, true);
   }
 
   function receive({ source, origin: sender, data }: MessageEvent) {
@@ -179,6 +188,8 @@ export function connectTikTok(frame: HTMLIFrameElement, events: { current: Props
         events.current.onError(code === 3002
           ? "The browser blocked TikTok playback. Press play in the video to allow it."
           : "TikTok couldn’t play this video. Retry with Space or press play in the video.");
+      } else if (code === 2005) {
+        fail(rateLimitMessage());
       } else {
         fail();
       }
@@ -341,7 +352,7 @@ export function connectTikTok(frame: HTMLIFrameElement, events: { current: Props
     }
   }
 
-  const timeout = window.setTimeout(fail, 15000);
+  const timeout = window.setTimeout(() => fail(), 15000);
   window.addEventListener("message", receive);
   frame.src = origin + "/player/v1/" + events.current.videoId.slice("tiktok:".length) + "?loop=0&autoplay=1&rel=0";
   return disconnect;
@@ -357,6 +368,7 @@ export function TikTokPlayer(props: Props) {
     <iframe
       ref={frame}
       title="TikTok performance"
+      referrerPolicy="strict-origin-when-cross-origin"
       allow="autoplay; encrypted-media; fullscreen"
       className="h-full w-full rounded-lg border-0 bg-black"
     />

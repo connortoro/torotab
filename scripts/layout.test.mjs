@@ -66,26 +66,25 @@ function makeSong(measureNotes) {
 
 test("keeps spacing strictly linear within a bar so rolled chords stay tight", () => {
   // Mirrors Shallow bar 13: 8th notes around a 32nd/64th C-chord roll on beat 2
-  const { song, track } = makeSong([
-    [
-      [0.0, 4, 3],
-      [0.5, 3, 2],
-      [1.0, 2, 0],
-      [1.0, 1, 1],
-      [1.5, 1, 1],
-      [2.0, 4, 3, { durationBeats: 0.125 }],
-      [2.125, 3, 2, { durationBeats: 0.0625 }],
-      [2.1875, 2, 0, { durationBeats: 0.0625 }],
-      [2.25, 1, 1, { durationBeats: 0.25 }],
-      [2.5, 3, 2],
-      [2.5, 2, 0],
-      [2.5, 1, 1],
-      [3.0, 5, 0],
-      [3.5, 1, 1],
-    ],
-  ]);
+  const rolledBar = [
+    [0.0, 4, 3],
+    [0.5, 3, 2],
+    [1.0, 2, 0],
+    [1.0, 1, 1],
+    [1.5, 1, 1],
+    [2.0, 4, 3, { durationBeats: 0.125 }],
+    [2.125, 3, 2, { durationBeats: 0.0625 }],
+    [2.1875, 2, 0, { durationBeats: 0.0625 }],
+    [2.25, 1, 1, { durationBeats: 0.25 }],
+    [2.5, 3, 2],
+    [2.5, 2, 0],
+    [2.5, 1, 1],
+    [3.0, 5, 0],
+    [3.5, 1, 1],
+  ];
+  const { song, track } = makeSong([rolledBar, rolledBar, rolledBar]);
 
-  const rows = buildSheetLayout(song, track, 64, 1400, 4);
+  const rows = buildSheetLayout(song, track, 64, 1400, 3);
   assert.equal(rows.length, 1);
   const row = rows[0];
 
@@ -94,7 +93,7 @@ test("keeps spacing strictly linear within a bar so rolled chords stay tight", (
   const b1 = rowBeatToX(row, 1);
   const b2 = rowBeatToX(row, 2);
   const b3 = rowBeatToX(row, 3);
-  const b4 = rowBeatToX(row, 4);
+  const b4 = row.measures[0].xEnd;
   const pxPerBeat = b1 - b0;
   assert.ok(Math.abs((b2 - b1) - pxPerBeat) < 1e-6);
   assert.ok(Math.abs((b3 - b2) - pxPerBeat) < 1e-6);
@@ -112,12 +111,12 @@ test("keeps spacing strictly linear within a bar so rolled chords stay tight", (
   assert.ok(sameStringGap >= 23 - 1e-6);
 
   // Exact round-trip beat <-> X mapping
-  for (const beat of [0, 0.5, 2.0, 2.125, 2.1875, 2.25, 3.5, 4.0]) {
+  for (const beat of [0, 0.5, 2.0, 2.125, 2.1875, 2.25, 3.5]) {
     assert.ok(Math.abs(rowXToBeat(row, rowBeatToX(row, beat)) - beat) < 1e-6);
   }
 });
 
-test("expands dense bars onto fewer measures per row and enforces same-string and bend clearance", () => {
+test("keeps isolated triplet/ornament bars on a uniform row while enforcing same-string and bend clearance", () => {
   const normalBar = [
     [0, 4, 3],
     [1, 3, 2],
@@ -137,22 +136,30 @@ test("expands dense bars onto fewer measures per row and enforces same-string an
   const rows = buildSheetLayout(song, track, 64, 1300, 4);
   assert.equal(rows.length, 2);
 
-  // Wrap before the triplets would squeeze neighboring bars.
+  // One isolated triplet should not inflate the whole row to 2 stretched bars;
+  // all bars keep a consistent width while the triplet locally nudges for clearance.
   const row0 = rows[0];
+  assert.equal(row0.measures.length, 3);
   const mNormal = row0.measures[0];
   const mTriplet = row0.measures[1];
-  assert.equal(mNormal.width, 650);
-  assert.equal(mTriplet.width, mNormal.width);
-  assert.deepEqual(rows[1].measures.map(m => m.width), [650, 650]);
+  assert.ok(Math.abs(mTriplet.width - mNormal.width) < 1e-6);
+  assert.ok(Math.abs(rows[1].measures[0].width - mNormal.width) < 1e-6);
 
   const leg0 = rowBeatToX(row0, 4 + 2.5);
   const leg1 = rowBeatToX(row0, 4 + 2.5 + 1 / 6);
+  const leg2 = rowBeatToX(row0, 4 + 2.5 + 2 / 6);
   assert.ok(leg1 - leg0 >= 25.5 - 1e-6);
+  assert.ok(leg2 - leg1 >= 25.5 - 1e-6);
 
   // Bend on string 3 at beat 1.0 clears note on string 2 at beat 1.5
   const bendX = rowBeatToX(row0, 4 + 1.0);
   const aboveX = rowBeatToX(row0, 4 + 1.5);
   assert.ok(aboveX - bendX >= 43 - 1e-6);
+
+  // Round-trip beat <-> X mapping still holds across locally nudged anchors
+  for (const beat of [4, 5, 5.5, 6.5, 6.5 + 1 / 6, 6.5 + 2 / 6, 7, 8]) {
+    assert.ok(Math.abs(rowXToBeat(row0, rowBeatToX(row0, beat)) - beat) < 1e-6);
+  }
 });
 
 test("shares one beat grid across slides, rests, and different fret widths", () => {
@@ -164,18 +171,79 @@ test("shares one beat grid across slides, rests, and different fret widths", () 
     [[0, 0, 3]],
   ]);
   const rows = buildSheetLayout(song, track, 64, 1650, 4);
-  assert.deepEqual(rows.map(r => r.measures.length), [3, 2]);
+  assert.deepEqual(rows.map(r => r.measures.length), [4, 1]);
+  const expectedWidth = 1650 / 4;
   const beatWidth = rowBeatToX(rows[0], 1) - rowBeatToX(rows[0], 0);
   for (const row of rows) {
     for (const m of row.measures) {
-      assert.equal(m.width, 550);
+      assert.ok(Math.abs(m.width - expectedWidth) < 1e-6);
       const start = m.measure.startBeat;
       const x = rowBeatToX(row, start);
-      assert.equal(rowBeatToX(row, start + 1) - x, beatWidth);
-      assert.equal(rowXToBeat(row, x), start);
+      assert.ok(Math.abs((rowBeatToX(row, start + 1) - x) - beatWidth) < 1e-6);
+      assert.ok(Math.abs(rowXToBeat(row, x) - start) < 1e-6);
     }
   }
-  assert.ok(rowBeatToX(rows[0], 0.25) - rowBeatToX(rows[0], 0) >= 32);
+  assert.ok(rowBeatToX(rows[0], 0.25) - rowBeatToX(rows[0], 0) >= 32 - 1e-6);
+});
+
+test("does not blow up fingerstyle bars with 32nd-note ornaments to 1 bar per row", () => {
+  // Mirrors Whatcha Say / Halo: 16th-note fingerstyle bars with 32nd-note hammers and slides
+  const ornamentBar = (withSlide) => [
+    [0.0, 1, 5],
+    [0.25, 2, 0],
+    [0.5, 0, 5, withSlide ? { slideOut: "legato" } : {}],
+    [0.625, 0, 7, withSlide ? {} : { legato: "hammer" }],
+    [1.0, 0, 5],
+    [1.25, 3, 0],
+    [1.5, 2, 2],
+    [1.75, 3, 0],
+    [2.0, 4, 5],
+    [2.25, 3, 0],
+    [2.5, 2, 2],
+    [2.75, 3, 0],
+    [3.0, 1, 0],
+    [3.25, 1, 2, { legato: "hammer" }],
+    [3.5, 2, 0],
+    [3.75, 3, 4],
+  ];
+  const { song, track } = makeSong([
+    ornamentBar(false),
+    ornamentBar(true),
+    ornamentBar(false),
+    ornamentBar(true),
+    ornamentBar(false),
+    ornamentBar(true),
+  ]);
+
+  const rows = buildSheetLayout(song, track, 64, 1500, 4);
+  assert.deepEqual(rows.map(r => r.measures.length), [3, 3]);
+  for (const row of rows) {
+    for (const m of row.measures) {
+      assert.equal(m.width, 500);
+      assert.equal(m.fontScale, 1);
+      // Verify 32nd-note hammer/slide clearance is preserved
+      const start = m.measure.startBeat;
+      const dx = rowBeatToX(row, start + 0.625) - rowBeatToX(row, start + 0.5);
+      assert.ok(dx >= 25.5 - 1e-6);
+    }
+  }
+});
+
+test("wraps busy 16th-note cross-string fingerpicking before cramming 4 bars onto a row", () => {
+  // Mirrors bars 6-9 of My A string keeps slipping from its peg: 16 alternating-string 16th notes/bar
+  const pickingBar = Array.from({ length: 16 }, (_, i) => [
+    i * 0.25,
+    [4, 1, 3, 2][i % 4],
+    (i % 5),
+    { durationBeats: 0.25 },
+  ]);
+  const { song, track } = makeSong(Array.from({ length: 9 }, () => pickingBar));
+
+  const rows = buildSheetLayout(song, track, 64, 1500, 4);
+  assert.deepEqual(rows.map(r => r.measures.length), [3, 3, 3]);
+  // Every 16th note gets comfortable horizontal breathing room (~30px, not ~22px)
+  const sixteenthW = rowBeatToX(rows[0], 0.25) - rowBeatToX(rows[0], 0);
+  assert.ok(sixteenthW >= 28);
 });
 
 test("keeps short measures proportional to their beat count", () => {

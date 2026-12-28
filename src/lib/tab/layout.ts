@@ -33,13 +33,24 @@ interface ColumnNote {
 
 interface OnsetColumn {
   beat: number;
+  maxHalfWidth: number;
   notes: ColumnNote[];
+}
+
+interface ClearanceEdge {
+  from: number;
+  to: number;
+  minPx: number;
 }
 
 interface MeasureMetric {
   measure: TabMeasure;
   duration: number;
-  minPxPerBeat: number;
+  columns: OnsetColumn[];
+  hardEdges: ClearanceEdge[];
+  hardContentW: number;
+  hardMinPxPerBeat: number;
+  comfortablePxPerBeat: number;
 }
 
 const ONSET_EPSILON = 1e-4;
@@ -54,7 +65,32 @@ const SLIDE_EXTRA_PX = 9;
 // Reserve the same downbeat inset even for rests and single-digit frets.
 const BAR_INSET = TWO_DIGIT_HALF_W + 7;
 const PREFERRED_PX_PER_BEAT = 84;
+const COMFORT_COL_GAP_PX = 10;
+const COMFORT_NOTE_GAP_PX = 9;
+const COMFORT_LEGATO_GAP_PX = 11;
+// Consecutive cross-string hits closer than this read as a rolled chord rather than separate columns.
+const ROLL_DT_THRESHOLD = 0.18;
+const LEADING_REST_MIN_PX = 4;
+const BEAT_TICK_EPSILON_PX = 0.01;
 const MIN_FONT_SCALE = 0.62;
+
+function compareEdges(a: ClearanceEdge, b: ClearanceEdge): number {
+  return a.from - b.from || a.to - b.to;
+}
+
+function solveMinSpan(
+  nodeCount: number,
+  edges: ClearanceEdge[],
+  initialOffset: number
+): number {
+  const lo = new Array<number>(nodeCount).fill(initialOffset);
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    const next = lo[e.from] + e.minPx;
+    if (next > lo[e.to]) lo[e.to] = next;
+  }
+  return lo[nodeCount - 1];
+}
 
 function buildMeasureMetric(
   measure: TabMeasure,
@@ -97,41 +133,49 @@ function buildMeasureMetric(
     const last = columns[columns.length - 1];
     if (last && Math.abs(beat - last.beat) <= ONSET_EPSILON) {
       last.notes.push(colNote);
+      if (halfWidth > last.maxHalfWidth) last.maxHalfWidth = halfWidth;
     } else {
       columns.push({
         beat,
+        maxHalfWidth: halfWidth,
         notes: [colNote],
       });
     }
   }
 
-  // Determine the constant px/beat needed so every note and articulation
-  // clears its neighbors without distorting musical time within the bar.
-  // Keep short pickups and rests wide enough for the measure label.
-  let requiredPxPerBeat = (96 - BAR_INSET) / duration;
-  const requireSpan = (dtBeats: number, minPx: number) => {
-    if (dtBeats > ONSET_EPSILON && minPx > 0) {
-      const needed = minPx / dtBeats;
-      if (needed > requiredPxPerBeat) {
-        requiredPxPerBeat = needed;
-      }
-    }
-  };
+  // Build two clearance DAGs over nodes 0..k-1 (columns) and k (closing barline):
+  // - hardEdges: exact non-overlapping minimums so notes, slides, and bends never collide
+  // - comfortEdges: comfortable horizontal breathing room so busy 16th-note bars don't cramp
+  const k = columns.length;
+  const hardEdges: ClearanceEdge[] = [];
+  const comfortEdges: ClearanceEdge[] = [];
 
-  // Consecutive onsets on different strings only need a slight diagonal
-  // stagger so rolled chords stay tight and immediately readable as a strum.
-  for (let i = 0; i < columns.length - 1; i++) {
-    requireSpan(columns[i + 1].beat - columns[i].beat, CROSS_STRING_MIN_PX);
+  for (let i = 0; i < k - 1; i++) {
+    const dt = columns[i + 1].beat - columns[i].beat;
+    hardEdges.push({ from: i, to: i + 1, minPx: CROSS_STRING_MIN_PX });
+    const comfortGap =
+      dt >= ROLL_DT_THRESHOLD
+        ? columns[i].maxHalfWidth +
+          columns[i + 1].maxHalfWidth +
+          COMFORT_COL_GAP_PX
+        : CROSS_STRING_MIN_PX + 2;
+    comfortEdges.push({ from: i, to: i + 1, minPx: comfortGap });
   }
 
   // Enforce full horizontal clearance between consecutive hits on the same
   // string (even across interleaved cross-string notes) and above bends.
   const lastOnString = new Map<
     number,
-    { beat: number; halfWidth: number; rightExtra: number; hasBend: boolean }
+    {
+      idx: number;
+      beat: number;
+      halfWidth: number;
+      rightExtra: number;
+      hasBend: boolean;
+    }
   >();
 
-  for (let i = 0; i < columns.length; i++) {
+  for (let i = 0; i < k; i++) {
     const col = columns[i];
 
     for (let j = 0; j < col.notes.length; j++) {
@@ -139,11 +183,19 @@ function buildMeasureMetric(
 
       const prevSame = lastOnString.get(note.stringIndex);
       if (prevSame && col.beat - prevSame.beat > ONSET_EPSILON) {
-        const gap = note.hasLegatoIn ? LEGATO_MIN_GAP_PX : NOTE_GAP_PX;
-        requireSpan(
-          col.beat - prevSame.beat,
-          prevSame.halfWidth + prevSame.rightExtra + note.halfWidth + gap
-        );
+        const base = prevSame.halfWidth + prevSame.rightExtra + note.halfWidth;
+        hardEdges.push({
+          from: prevSame.idx,
+          to: i,
+          minPx: base + (note.hasLegatoIn ? LEGATO_MIN_GAP_PX : NOTE_GAP_PX),
+        });
+        comfortEdges.push({
+          from: prevSame.idx,
+          to: i,
+          minPx:
+            base +
+            (note.hasLegatoIn ? COMFORT_LEGATO_GAP_PX : COMFORT_NOTE_GAP_PX),
+        });
       }
 
       // A bend arrow rises into the string directly above it
@@ -153,25 +205,26 @@ function buildMeasureMetric(
         prevBelow.hasBend &&
         col.beat - prevBelow.beat > ONSET_EPSILON
       ) {
-        requireSpan(
-          col.beat - prevBelow.beat,
+        const hardMin =
           prevBelow.halfWidth +
-            prevBelow.rightExtra +
-            note.halfWidth +
-            NOTE_GAP_PX
-        );
+          prevBelow.rightExtra +
+          note.halfWidth +
+          NOTE_GAP_PX;
+        hardEdges.push({ from: prevBelow.idx, to: i, minPx: hardMin });
+        comfortEdges.push({ from: prevBelow.idx, to: i, minPx: hardMin + 5 });
       }
     }
 
     for (let j = 0; j < col.notes.length; j++) {
       const note = col.notes[j];
       const existing = lastOnString.get(note.stringIndex);
-      if (existing && Math.abs(existing.beat - col.beat) <= ONSET_EPSILON) {
+      if (existing && existing.idx === i) {
         existing.halfWidth = Math.max(existing.halfWidth, note.halfWidth);
         existing.rightExtra = Math.max(existing.rightExtra, note.rightExtra);
         existing.hasBend = existing.hasBend || note.hasBend;
       } else {
         lastOnString.set(note.stringIndex, {
+          idx: i,
           beat: col.beat,
           halfWidth: note.halfWidth,
           rightExtra: note.rightExtra,
@@ -183,13 +236,42 @@ function buildMeasureMetric(
 
   // Keep every trailing note and bend/slide clear of the closing barline
   for (const prev of lastOnString.values()) {
-    requireSpan(mEnd - prev.beat, prev.halfWidth + prev.rightExtra + 9);
+    hardEdges.push({
+      from: prev.idx,
+      to: k,
+      minPx: prev.halfWidth + prev.rightExtra + 9,
+    });
+    comfortEdges.push({
+      from: prev.idx,
+      to: k,
+      minPx: prev.halfWidth + prev.rightExtra + 13,
+    });
   }
+
+  hardEdges.sort(compareEdges);
+  comfortEdges.sort(compareEdges);
+
+  const hasLeadingRest = k > 0 && columns[0].beat - mStart > ONSET_EPSILON;
+  const leadingPad = hasLeadingRest ? LEADING_REST_MIN_PX : 0;
+
+  // Keep short pickups and rests wide enough for the measure label.
+  const hardContentW = Math.max(
+    96 - BAR_INSET,
+    k > 0 ? solveMinSpan(k + 1, hardEdges, leadingPad) : 0
+  );
+  const comfortContentW = Math.max(
+    duration * PREFERRED_PX_PER_BEAT,
+    k > 0 ? solveMinSpan(k + 1, comfortEdges, leadingPad) : 0
+  );
 
   return {
     measure,
     duration,
-    minPxPerBeat: requiredPxPerBeat,
+    columns,
+    hardEdges,
+    hardContentW,
+    hardMinPxPerBeat: hardContentW / duration,
+    comfortablePxPerBeat: comfortContentW / duration,
   };
 }
 
@@ -200,19 +282,169 @@ function finalizeMeasureLayout(
   fontScale: number
 ): MeasureLayout {
   const m = metric.measure;
+  const mStart = m.startBeat;
+  const duration = metric.duration;
+  const mEnd = mStart + duration;
   const xEnd = xStart + allocWidth;
   const scaledLeftPad = BAR_INSET * fontScale;
   const contentStart = Math.min(xEnd, xStart + scaledLeftPad);
+  const contentW = Math.max(0, xEnd - contentStart);
+
+  const { columns, hardEdges } = metric;
+  const k = columns.length;
+
+  // Prefer strictly linear beat-to-X whenever all clearances already hold.
+  if (k === 0 || contentW <= ONSET_EPSILON) {
+    return {
+      measure: m,
+      xStart,
+      xEnd,
+      width: allocWidth,
+      anchors: [
+        { beat: mStart, x: contentStart },
+        { beat: mEnd, x: xEnd },
+      ],
+      fontScale,
+    };
+  }
+
+  let linearOk = true;
+  for (let i = 0; i < hardEdges.length; i++) {
+    const e = hardEdges[i];
+    const bFrom = columns[e.from].beat;
+    const bTo = e.to === k ? mEnd : columns[e.to].beat;
+    const linearDx = ((bTo - bFrom) / duration) * contentW;
+    if (linearDx < e.minPx * fontScale - 1e-6) {
+      linearOk = false;
+      break;
+    }
+  }
+
+  if (linearOk) {
+    return {
+      measure: m,
+      xStart,
+      xEnd,
+      width: allocWidth,
+      anchors: [
+        { beat: mStart, x: contentStart },
+        { beat: mEnd, x: xEnd },
+      ],
+      fontScale,
+    };
+  }
+
+  // Only locally nudge fast ornaments / tight articulations while keeping
+  // unconstrained notes and unoccupied integer beat ticks on the linear grid.
+  const nodes: { beat: number; colIdx: number }[] = [];
+  const colNodeIdx = new Array<number>(k);
+  const firstBeatTick = Math.floor(mStart) + 1;
+  const lastBeatTick = Math.ceil(mEnd) - 1;
+  let nextTick = firstBeatTick;
+
+  for (let i = 0; i < k; i++) {
+    const colBeat = columns[i].beat;
+    while (nextTick <= lastBeatTick && nextTick < colBeat - ONSET_EPSILON) {
+      if (nextTick > mStart + ONSET_EPSILON && nextTick < mEnd - ONSET_EPSILON) {
+        nodes.push({ beat: nextTick, colIdx: -1 });
+      }
+      nextTick++;
+    }
+    if (nextTick <= lastBeatTick && Math.abs(nextTick - colBeat) <= ONSET_EPSILON) {
+      nextTick++;
+    }
+    colNodeIdx[i] = nodes.length;
+    nodes.push({ beat: colBeat, colIdx: i });
+  }
+  while (nextTick <= lastBeatTick) {
+    if (nextTick > mStart + ONSET_EPSILON && nextTick < mEnd - ONSET_EPSILON) {
+      nodes.push({ beat: nextTick, colIdx: -1 });
+    }
+    nextTick++;
+  }
+
+  const endNodeIdx = nodes.length;
+  nodes.push({ beat: mEnd, colIdx: -1 });
+  const nodeCount = nodes.length;
+
+  const edges: ClearanceEdge[] = [];
+  for (let i = 0; i < hardEdges.length; i++) {
+    const e = hardEdges[i];
+    edges.push({
+      from: colNodeIdx[e.from],
+      to: e.to === k ? endNodeIdx : colNodeIdx[e.to],
+      minPx: e.minPx * fontScale,
+    });
+  }
+  for (let i = 0; i < nodeCount - 1; i++) {
+    edges.push({ from: i, to: i + 1, minPx: BEAT_TICK_EPSILON_PX });
+  }
+  edges.sort(compareEdges);
+
+  const hasLeadingRest = nodes[0].beat - mStart > ONSET_EPSILON;
+  let leadingPad = hasLeadingRest
+    ? Math.min(LEADING_REST_MIN_PX * fontScale, contentW * 0.25)
+    : 0;
+
+  let lo = new Array<number>(nodeCount).fill(leadingPad);
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    const next = lo[e.from] + e.minPx;
+    if (next > lo[e.to]) lo[e.to] = next;
+  }
+
+  // If a single bar hit MIN_FONT_SCALE on an ultra-narrow viewport, compress proportionally
+  // so every anchor still stays strictly monotonic inside [contentStart, xEnd].
+  if (lo[endNodeIdx] > contentW && lo[endNodeIdx] > ONSET_EPSILON) {
+    const compress = contentW / lo[endNodeIdx];
+    leadingPad *= compress;
+    for (let i = 0; i < edges.length; i++) {
+      edges[i].minPx *= compress;
+    }
+    lo = new Array<number>(nodeCount).fill(leadingPad);
+    for (let i = 0; i < edges.length; i++) {
+      const e = edges[i];
+      const next = lo[e.from] + e.minPx;
+      if (next > lo[e.to]) lo[e.to] = next;
+    }
+  }
+
+  // Latest feasible positions (backward topological pass from contentW)
+  const hi = new Array<number>(nodeCount).fill(contentW);
+  for (let i = edges.length - 1; i >= 0; i--) {
+    const e = edges[i];
+    const prev = hi[e.to] - e.minPx;
+    if (prev < hi[e.from]) hi[e.from] = prev;
+  }
+
+  // Forward projection from ideal linear targets, then clamp to hi[]
+  const fwd = new Array<number>(nodeCount);
+  for (let i = 0; i < nodeCount; i++) {
+    const linearX = ((nodes[i].beat - mStart) / duration) * contentW;
+    fwd[i] = Math.max(linearX, lo[i]);
+  }
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    const next = fwd[e.from] + e.minPx;
+    if (next > fwd[e.to]) fwd[e.to] = next;
+  }
+
+  const anchors: MeasureAnchor[] = [];
+  if (hasLeadingRest) {
+    anchors.push({ beat: mStart, x: contentStart });
+  }
+  for (let i = 0; i < nodeCount; i++) {
+    const x =
+      i === endNodeIdx ? xEnd : contentStart + Math.min(fwd[i], hi[i]);
+    anchors.push({ beat: nodes[i].beat, x });
+  }
 
   return {
     measure: m,
     xStart,
     xEnd,
     width: allocWidth,
-    anchors: [
-      { beat: m.startBeat, x: contentStart },
-      { beat: m.startBeat + m.durationBeats, x: xEnd },
-    ],
+    anchors,
     fontScale,
   };
 }
@@ -238,8 +470,9 @@ export function sheetNotesByRow(rows: SheetRowLayout[], notes: TabNote[]): TabNo
 
 /**
  * Computes time-proportional, non-overlapping row & measure layouts for a track.
- * Each row shares one beat scale. If a fast passage needs more space,
- * wrap the row before it can compress the surrounding bars.
+ * Uses a song-level comfortable beat scale so measure widths stay consistent across
+ * rows, wrapping only when a section is genuinely denser, and locally nudging isolated
+ * micro-ornaments instead of inflating an entire bar to full screen width.
  */
 export function buildSheetLayout(
   song: TabSong,
@@ -267,23 +500,45 @@ export function buildSheetLayout(
     buildMeasureMetric(m, notesByMeasure[idx])
   );
 
+  // Pick a song-wide comfortable beat scale (75th percentile) so ordinary density
+  // ripples don't cause rows to bounce between 1, 2, 3, and 4 bars per row.
+  const sortedComfortable = metrics
+    .map((m) => m.comfortablePxPerBeat)
+    .sort((a, b) => a - b);
+  const songTargetPxPerBeat =
+    sortedComfortable[
+      Math.min(
+        sortedComfortable.length - 1,
+        Math.floor(sortedComfortable.length * 0.75)
+      )
+    ] ?? PREFERRED_PX_PER_BEAT;
+
   const rows: SheetRowLayout[] = [];
   let previousPxPerBeat: number | undefined;
   let start = 0;
   while (start < metrics.length) {
     let end = start;
     let beats = 0;
-    let minPxPerBeat = 0;
+    let rowHardMinPxPerBeat = 0;
+    let rowComfortablePxPerBeat = 0;
     while (end < metrics.length && end - start < maxPerRow) {
       const next = metrics[end];
-      const nextMin = Math.max(minPxPerBeat, next.minPxPerBeat);
+      const nextHard = Math.max(rowHardMinPxPerBeat, next.hardMinPxPerBeat);
+      const nextComfortable = Math.max(
+        rowComfortablePxPerBeat,
+        next.comfortablePxPerBeat
+      );
       const nextBeats = beats + next.duration;
-      const needed =
-        (end - start + 1) * BAR_INSET +
-        nextBeats * Math.max(PREFERRED_PX_PER_BEAT, nextMin);
+      const targetPxPerBeat = Math.max(
+        songTargetPxPerBeat,
+        nextHard,
+        nextComfortable * 0.92
+      );
+      const needed = (end - start + 1) * BAR_INSET + nextBeats * targetPxPerBeat;
       if (end > start && needed > safeLaneWidth) break;
       beats = nextBeats;
-      minPxPerBeat = nextMin;
+      rowHardMinPxPerBeat = nextHard;
+      rowComfortablePxPerBeat = nextComfortable;
       end++;
     }
 
@@ -292,16 +547,17 @@ export function buildSheetLayout(
     // Only shrink glyphs for a single bar that cannot fit at full size.
     const fontScale = Math.max(
       MIN_FONT_SCALE,
-      Math.min(1, safeLaneWidth / (insets + beats * minPxPerBeat))
+      Math.min(1, safeLaneWidth / (insets + beats * rowHardMinPxPerBeat))
     );
     let pxPerBeat = (safeLaneWidth - insets * fontScale) / beats;
     if (end === metrics.length && count < maxPerRow) {
       // Keep a partial last line on the preceding grid when space allows.
-      const reference = previousPxPerBeat ??
+      const reference =
+        previousPxPerBeat ??
         ((safeLaneWidth / maxPerRow - BAR_INSET) * count) / beats;
       pxPerBeat = Math.min(
         pxPerBeat,
-        Math.max(reference, PREFERRED_PX_PER_BEAT, minPxPerBeat)
+        Math.max(reference, songTargetPxPerBeat, rowHardMinPxPerBeat)
       );
     }
     previousPxPerBeat = pxPerBeat;
