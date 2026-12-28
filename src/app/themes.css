@@ -68,21 +68,8 @@
   padding-bottom: 12px;
   border-bottom: 1px solid #92673580;
 }
-[data-theme="folio"] header .paper-card {
-  width: 28px;
-  background: none;
-  box-shadow: none;
-}
-[data-theme="folio"] header .paper-card svg {
-  width: 28px;
-  height: auto;
-  color: var(--color-fg-1);
-}
-[data-theme="folio"] header .paper-card svg > rect {
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: rotate(45deg);
-  rx: 0;
+[data-theme="folio"] .brand-logo {
+  filter: drop-shadow(0 1px 1px #4c2a1066);
 }
 [data-theme="folio"] :is(.wordmark, h1, h2, .theme-menu [role="option"] .font-semibold) {
   font-family: Almendra, Georgia, serif;

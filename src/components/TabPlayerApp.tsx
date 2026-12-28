@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import Image from "next/image";
 import {
   Check,
   ChevronDown,
@@ -1362,6 +1363,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
 
   return (
     <div className="paper-backdrop min-h-screen w-full text-fg-0">
+      <title>{song?.title?.trim() || "torotab"}</title>
       {/* Paper-tooth grain layers: base backdrop + subtle tactile viewport grain */}
       <div aria-hidden="true" className="paper-bg-stage">
         <div className="paper-bg-tooth" />
@@ -1403,12 +1405,23 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
             }}
             className="group flex items-center gap-2.5 rounded-lg py-1 pr-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
           >
-            <div className="paper-card grid h-9 w-9 place-items-center rounded-lg bg-ink-1 ring-1 ring-inset ring-line transition-colors duration-150 group-hover:ring-line-2">
-              <BrandGlyph
-                accent={theme.css.accent}
-                accent2={theme.css.accent2}
+            {themeId === "nord" || themeId === "folio" ? (
+              <Image
+                src={`/themes/${themeId}-logo.svg`}
+                className="brand-logo"
+                alt=""
+                width={36}
+                height={36}
+                unoptimized
               />
-            </div>
+            ) : (
+              <div className="paper-card grid h-9 w-9 place-items-center rounded-lg bg-ink-1 ring-1 ring-inset ring-line transition-colors duration-150 group-hover:ring-line-2">
+                <BrandGlyph
+                  accent={theme.css.accent}
+                  accent2={theme.css.accent2}
+                />
+              </div>
+            )}
             <span className="wordmark font-mono text-[14px] font-semibold tracking-tight text-fg-0">
               torotab
             </span>

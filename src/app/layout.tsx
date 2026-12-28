@@ -35,7 +35,6 @@ const THEME_INIT_SCRIPT = `(function(){try{var raw=localStorage.getItem(${JSON.s
 )};var vars=s&&map[s.themeId];if(!vars||!Object.hasOwn(map,s.themeId))return;document.documentElement.dataset.theme=s.themeId;var root=document.documentElement.style;for(var k in vars){root.setProperty(k,vars[k]);}}catch(e){}})();`;
 
 export const metadata: Metadata = {
-  title: "torotab — Guitar Tab Player",
   description:
     "Minimal horizontal guitar tab viewer and acoustic player. Bring your own Guitar Pro, MusicXML, or ASCII tabs.",
 };
