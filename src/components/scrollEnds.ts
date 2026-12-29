@@ -5,8 +5,7 @@ export const SCROLL_GAP = 46;
 export const SCROLL_MARGIN = 29;
 const SPINDLE_WIDTH = 26;
 const SPINDLE_HEIGHT = 240;
-const LOW = 12;
-const HIGH = -11;
+const FINIAL_HEIGHT = 18;
 
 // Bake the grain into the paper once, so erasing a staff line behind a
 // fret or bend label reveals exactly the same paper as the surrounding row.
@@ -22,43 +21,42 @@ export function makeVellum(ctx: CanvasRenderingContext2D, image: HTMLImageElemen
   return { pattern: ctx.createPattern(tile, "repeat"), scale: 880 / tile.width };
 }
 
+// Projection of the left roll, in row coordinates.
+const AXIS = 15.5;
+const RADIUS = 13.5;
+const FORESHORTENING = 0.45;
+const DROP = 3;
+const RELEASE = Math.PI * 0.27;
+
 function foldReach(width: number) {
   return Math.min(136, width * 0.255);
 }
 
 export function traceScroll(ctx: CanvasRenderingContext2D, y: number, w: number, h: number) {
-  // One long sweep between the two rolls. Keep the handles fixed while
-  // letting the broad crest and hollow spread out on wider sheets.
   const reach = foldReach(w);
-  const crest = reach * 0.82;
-  const hollow = w - reach;
-  const sweep = (hollow - crest) * 0.43;
   ctx.save();
   ctx.translate(0, y);
   ctx.beginPath();
-  ctx.moveTo(2.5, 19);
-  ctx.bezierCurveTo(2.5, 15, 6, 14.8, 13, 11);
-  ctx.bezierCurveTo(20, 7.2, 24, 4, 34, 1);
 
-  // Match the curvature of the long span at both horizontal tangents.
-  // The vertical offsets scale with the square of the control-arm length.
-  const upper = (crest - 34) * 0.46;
-  const lower = (reach - 38) * 0.46;
-  const lift = (upper / sweep) ** 2;
-  const dip = (lower / sweep) ** 2;
-  ctx.bezierCurveTo(44, -2, crest - upper, -6 + 10 * lift, crest, -6);
-  ctx.bezierCurveTo(crest + sweep, -6, hollow - sweep, 4, hollow, 4);
-  ctx.bezierCurveTo(hollow + lower, 4 - 10 * dip, w - 47, 3, w - 38, 1.5);
-  ctx.bezierCurveTo(w - 29, 0, w - 25, -2, w - 22, -8);
+  // Follow the front of the roll, leaving it on the tangent.
+  const depth = RADIUS * FORESHORTENING;
+  const dx = RADIUS * Math.cos(RELEASE);
+  const dy = depth * Math.sin(RELEASE);
+  const slope = FORESHORTENING / Math.tan(RELEASE);
+  const x = AXIS + dx;
+  const tangentX = x + 17;
+  const tangentY = DROP + dy - 17 * slope;
+  ctx.ellipse(AXIS, DROP, RADIUS, depth, 0, Math.PI, RELEASE, true);
+  ctx.bezierCurveTo(tangentX, tangentY, reach * 0.55, -8, reach, -8);
+  ctx.bezierCurveTo(w * 0.42, -8, w * 0.65, 5, w - reach, 5);
+  ctx.bezierCurveTo(w - 46, 5, w - 32, 10, w - 20, -8);
 
-  // The lower edge trails the upper edge slightly as the sheet unwinds.
-  ctx.lineTo(w - 20, h - 16);
-  ctx.bezierCurveTo(w - 25, h - 2, w - 30, h + 1, w - 42, h + 4);
-  ctx.bezierCurveTo(w - 48, h + 5.5, w - crest + upper, h + 7 - 15 * lift, w - crest, h + 7);
-  ctx.bezierCurveTo(w - crest - sweep, h + 7, reach + sweep, h - 8, reach, h - 8);
-  ctx.bezierCurveTo(reach - lower, h - 8 + 15 * dip, 44, h - 6.75, 32, h - 3);
-  ctx.bezierCurveTo(16, h + 2, 17, h + 9, 8, h + 9);
-  ctx.bezierCurveTo(4.5, h + 9, 2.5, h + 7, 2.5, h + 4);
+  ctx.lineTo(w - 19, h - 23);
+  ctx.bezierCurveTo(w - 23, h + 9, w - 41, h + 10, w - reach, h + 10);
+  ctx.bezierCurveTo(w * 0.62, h + 10, w * 0.45, h - 8, reach, h - 8);
+  ctx.bezierCurveTo(reach * 0.55, h - 8, tangentX, h + tangentY, x, h + DROP + dy);
+  ctx.ellipse(AXIS, h + DROP, RADIUS, depth, 0, RELEASE, Math.PI);
+  ctx.bezierCurveTo(AXIS - RADIUS, h * 0.76, AXIS - RADIUS + 4, h * 0.36, AXIS - RADIUS, DROP);
   ctx.closePath();
   ctx.restore();
 }
@@ -73,9 +71,67 @@ export function drawSpindle(
 ) {
   if (!image) return;
   const left = side === "left";
-  const x = left ? 0 : w - SPINDLE_WIDTH;
-  const top = y + (h - SPINDLE_HEIGHT) / 2 + (left ? LOW : HIGH);
-  ctx.drawImage(image, x, top, SPINDLE_WIDTH, SPINDLE_HEIGHT);
+  const radius = left ? RADIUS : 11;
+  const depth = radius * FORESHORTENING;
+  const crop = image.naturalHeight * FINIAL_HEIGHT / SPINDLE_HEIGHT;
+
+  ctx.save();
+  ctx.translate(left ? AXIS : w - 14.5, y + (left ? DROP : -10));
+  if (!left) ctx.transform(1, 0, 1.5 / h, 1, 0, 0);
+
+  ctx.drawImage(
+    image, 0, image.naturalHeight - crop, image.naturalWidth, crop,
+    -SPINDLE_WIDTH / 2, h + depth - 1, SPINDLE_WIDTH, FINIAL_HEIGHT,
+  );
+  if (!left) {
+    // The right winding lies on top of the sheet. Use the original paper
+    // texture between the two collars, clipped to its projected lower edge.
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(-radius, 0);
+    ctx.lineTo(radius, 0);
+    ctx.ellipse(0, h, radius, depth, 0, 0, Math.PI);
+    ctx.closePath();
+    ctx.clip();
+    const inset = image.naturalWidth * 0.105;
+    const pad = crop * 1.4;
+    ctx.drawImage(
+      image, inset, pad, image.naturalWidth - 2 * inset, image.naturalHeight - 2 * pad,
+      -radius, 0, radius * 2, h + depth,
+    );
+    ctx.restore();
+  }
+
+  ctx.beginPath();
+  ctx.ellipse(0, 0, radius, depth, 0, 0, 2 * Math.PI);
+  const rim = ctx.createLinearGradient(0, -depth, 1, depth);
+  rim.addColorStop(0, "#f2d69e");
+  rim.addColorStop(0.45, "#a37a41");
+  rim.addColorStop(1, "#64401f");
+  ctx.fillStyle = rim;
+  ctx.fill();
+  ctx.strokeStyle = "#aa854e";
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.ellipse(0, 0.5, radius - 2.5, depth - 1.3, 0, 0, 2 * Math.PI);
+  ctx.fillStyle = "#4b301b";
+  ctx.fill();
+  ctx.strokeStyle = "#f7da9cb5";
+  ctx.stroke();
+  // The near rim occludes the bottom of the brass collar.
+  ctx.beginPath();
+  ctx.moveTo(-radius, -FINIAL_HEIGHT);
+  ctx.lineTo(radius, -FINIAL_HEIGHT);
+  ctx.ellipse(0, 0, radius, depth - 1, 0, 0, Math.PI);
+  ctx.closePath();
+  ctx.clip();
+  ctx.drawImage(
+    image, 0, 0, image.naturalWidth, crop,
+    -SPINDLE_WIDTH / 2, depth - 1 - FINIAL_HEIGHT, SPINDLE_WIDTH, FINIAL_HEIGHT,
+  );
+  ctx.restore();
 }
 
 // A lifted sheet casts a wider shadow than the paper touching the table.
@@ -103,10 +159,10 @@ export function shadeScroll(ctx: CanvasRenderingContext2D, y: number, w: number,
   // Light follows the shoulder of the exposed sheet. On the opposite end
   // the raised roll casts a short shadow onto the paper underneath.
   const left = ctx.createLinearGradient(2, 0, 98, 0);
-  left.addColorStop(0, "#71401680");
-  left.addColorStop(0.055, "#fff0bd50");
-  left.addColorStop(0.102, "#fff9d633");
-  left.addColorStop(0.25, "#95592332");
+  left.addColorStop(0, "#714016aa");
+  left.addColorStop(0.092, "#fff0bd50");
+  left.addColorStop(0.16, "#fff9d633");
+  left.addColorStop(0.3, "#95592344");
   left.addColorStop(0.38, "#b175381e");
   left.addColorStop(0.64, "#fff6cf39");
   left.addColorStop(1, "#fff5c800");
