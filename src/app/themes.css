@@ -10,6 +10,17 @@
   font-size: 21px;
   line-height: 1;
 }
+.sample-nord-light {
+  font: 600 18px var(--font-jetbrains), monospace;
+  color: #21647b;
+  background: linear-gradient(135deg, #fafbfd, #e1e8f0);
+}
+[data-theme="nord-light"] {
+  color-scheme: light;
+}
+[data-theme="nord-light"] .theme-menu {
+  box-shadow: 0 12px 36px #35435933;
+}
 .sample-nord {
   font: 600 18px var(--font-jetbrains), monospace;
   color: #88c0d0;

@@ -20,7 +20,7 @@ test("theme settings round-trip and retired palettes preserve other preferences"
   };
   globalThis.window = { localStorage };
   try {
-    for (themeId of THEME_ORDER) {
+    for (themeId of Object.keys(THEMES)) {
       assert.equal(loadSettings().themeId, themeId);
     }
     for (themeId of ["emerald", "terracotta", "rose", "violet", "volt", "pulse", "dusk", "constructor"]) {
@@ -34,6 +34,12 @@ test("theme settings round-trip and retired palettes preserve other preferences"
   }
 });
 
+test("the theme menu lists each palette separately", () => {
+  assert.deepEqual(THEME_ORDER.map((id) => THEMES[id].label), [
+    "Nord", "Nord Light", "Scroll", "Blood",
+  ]);
+});
+
 function luminance(hex) {
   const [r, g, b] = hex.slice(1).match(/../g).map((channel) => {
     const v = parseInt(channel, 16) / 255;
@@ -43,7 +49,7 @@ function luminance(hex) {
 }
 
 test("fret digits retain contrast across light and dark themes", () => {
-  for (const id of THEME_ORDER) {
+  for (const id of Object.keys(THEMES)) {
     const c = THEMES[id].canvas;
     for (const [foreground, background] of [
       ["noteUpcoming", "rowBg"],

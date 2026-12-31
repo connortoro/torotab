@@ -1418,7 +1418,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
             className="group flex items-center gap-2.5 rounded-lg py-1 pr-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
           >
             <Image
-              src={`/themes/${themeId}-logo.svg`}
+              src={`/themes/${themeId === "nord-light" ? "nord" : themeId}-logo.svg`}
               className="brand-logo"
               alt=""
               width={36}
