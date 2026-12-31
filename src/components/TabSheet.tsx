@@ -11,7 +11,7 @@ import {
   rowXToBeat,
 } from "@/lib/tab/layout";
 import { BendType, TabChord, TabNote, TabSong, TabTrack } from "@/lib/tab/types";
-import { FRET_FONT, loadCanvasFonts, TabTheme, ThemeId } from "@/lib/theme";
+import { FRET_FONT, isScrollTheme, loadCanvasFonts, TabTheme, ThemeId } from "@/lib/theme";
 import {
   drawSpindle,
   drawScrollShadow,
@@ -22,6 +22,16 @@ import {
   SCROLL_MARGIN,
   SCROLL_GAP,
 } from "./scrollEnds";
+import {
+  BLOOD_GAP,
+  BLOOD_MARGIN,
+  drawBar,
+  drawGarnet,
+  drawIronwork,
+  hideTransform,
+  makeHide,
+  traceHideBounds,
+} from "./bloodScroll";
 
 interface TabSheetProps {
   song: TabSong;
@@ -344,21 +354,20 @@ function drawRow(p: DrawRowParams) {
     playheadBeat,
   } = p;
 
-  const folio = themeId === "folio";
-  const pulse = themeId === "pulse";
-  const dusk = themeId === "dusk";
-  const rowRadius = dusk ? 16 : pulse ? 5 : 10;
-  const noteRadius = pulse ? 0 : dusk || folio ? 12 : 3;
+  const scrollStyle = isScrollTheme(themeId);
+  const blood = themeId === "blood";
+  const noteRadius = scrollStyle ? 12 : 3;
 
-  const bleed = folio ? SCROLL_BLEED : 0;
+  const bleed = scrollStyle ? SCROLL_BLEED : 0;
   const paperTop = rowY - bleed;
   const paperHeight = ROW_HEIGHT + 2 * bleed;
   const traceRow = () => {
-    if (folio) traceScroll(ctx, rowY, width, ROW_HEIGHT);
-    else drawRoundedRect(ctx, 0.5, rowY + 0.5, width - 1, ROW_HEIGHT - 1, rowRadius);
+    if (blood) traceHideBounds(ctx, rowY, width, ROW_HEIGHT);
+    else if (scrollStyle) traceScroll(ctx, rowY, width, ROW_HEIGHT);
+    else drawRoundedRect(ctx, 0.5, rowY + 0.5, width - 1, ROW_HEIGHT - 1, 10);
   };
   ctx.save();
-  if (folio) {
+  if (themeId === "folio") {
     drawScrollShadow(ctx, rowY, width, ROW_HEIGHT);
     drawSpindle(ctx, p.spindle, rowY, width, ROW_HEIGHT, "left");
   }
@@ -366,7 +375,10 @@ function drawRow(p: DrawRowParams) {
   const grain = p.vellum?.pattern;
   if (grain && p.vellum) {
     // The grain follows the row when switching between live and cached drawing.
-    grain.setTransform(new DOMMatrix().translate(0, rowY - row.rowIndex * (ROW_HEIGHT + SCROLL_GAP)).scale(p.vellum.scale));
+    grain.setTransform(blood
+      ? hideTransform(rowY, row.rowIndex, width, p.vellum.scale)
+      : new DOMMatrix().translate(0, rowY - row.rowIndex * (ROW_HEIGHT + SCROLL_GAP)).scale(p.vellum.scale)
+    );
   }
   const paper = grain ?? (isActiveRow ? c.rowActiveBg : c.rowBg);
   ctx.fillStyle = paper;
@@ -382,7 +394,16 @@ function drawRow(p: DrawRowParams) {
         playheadBeat >= m.startBeat - 0.001 &&
         playheadBeat < m.startBeat + m.durationBeats
       ) {
-        ctx.fillStyle = c.activeMeasureBg;
+        if (blood) {
+          const wash = ctx.createLinearGradient(0, rowY, 0, rowY + ROW_HEIGHT);
+          wash.addColorStop(0, "transparent");
+          wash.addColorStop(.25, c.activeMeasureBg);
+          wash.addColorStop(.75, c.activeMeasureBg);
+          wash.addColorStop(1, "transparent");
+          ctx.fillStyle = wash;
+        } else {
+          ctx.fillStyle = c.activeMeasureBg;
+        }
         ctx.fillRect(ml.xStart, paperTop, ml.xEnd - ml.xStart, paperHeight);
         break;
       }
@@ -397,44 +418,53 @@ function drawRow(p: DrawRowParams) {
   const beatToX = (b: number) => rowBeatToX(row, b);
 
   // 1. Left Tuning Gutter
-  const tuningX = GUTTER_WIDTH / 2 + (folio ? 9 : 0);
-  ctx.fillStyle = isActiveRow ? c.gutterActiveBg : c.gutterBg;
-  if (grain) ctx.globalAlpha = 0.24;
-  ctx.fillRect(0, paperTop, GUTTER_WIDTH, paperHeight);
-  if (grain) ctx.globalAlpha = 1;
+  const tuningX = blood ? (laneLeft + BLOOD_MARGIN) / 2 : laneLeft / 2 + (scrollStyle ? 9 : 0);
+  if (blood) {
+    drawBar(ctx, laneLeft - .5, rowY + 5, stringBottom + 13);
+  } else {
+    ctx.fillStyle = isActiveRow ? c.gutterActiveBg : c.gutterBg;
+    if (grain) ctx.globalAlpha = 0.24;
+    ctx.fillRect(0, paperTop, GUTTER_WIDTH, paperHeight);
+    if (grain) ctx.globalAlpha = 1;
 
-  if (folio) shadeScroll(ctx, rowY, width, ROW_HEIGHT);
+    if (scrollStyle) shadeScroll(ctx, rowY, width, ROW_HEIGHT);
 
-  if (isActiveRow) {
-    ctx.fillStyle = c.accent;
-    if (folio) {
-      // A short ribbon marks the current staff.
-      ctx.beginPath();
-      ctx.moveTo(tuningX - 19, paperTop);
-      ctx.lineTo(tuningX + 19, paperTop);
-      ctx.lineTo(tuningX + 19, rowY + 31);
-      ctx.lineTo(tuningX, rowY + 27);
-      ctx.lineTo(tuningX - 19, rowY + 31);
-      ctx.closePath();
-      ctx.fill();
-    } else {
-      ctx.fillRect(0, rowY, 3, ROW_HEIGHT);
+    if (isActiveRow) {
+      ctx.fillStyle = c.accent;
+      if (scrollStyle) {
+        // A short ribbon marks the current staff.
+        ctx.beginPath();
+        ctx.moveTo(tuningX - 19, paperTop);
+        ctx.lineTo(tuningX + 19, paperTop);
+        ctx.lineTo(tuningX + 19, rowY + 31);
+        ctx.lineTo(tuningX, rowY + 27);
+        ctx.lineTo(tuningX - 19, rowY + 31);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillRect(0, rowY, 3, ROW_HEIGHT);
+      }
     }
+
+    ctx.strokeStyle = c.gutterBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(GUTTER_WIDTH - 0.5, paperTop);
+    ctx.lineTo(GUTTER_WIDTH - 0.5, paperTop + paperHeight);
+    ctx.stroke();
   }
 
-  ctx.strokeStyle = c.gutterBorder;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(GUTTER_WIDTH - 0.5, paperTop);
-  ctx.lineTo(GUTTER_WIDTH - 0.5, paperTop + paperHeight);
-  ctx.stroke();
-
-  ctx.font = folio ? '700 16px Almendra, serif' : `600 11px ${monoFont}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = !isActiveRow ? c.barNum : folio ? c.rowActiveBg : c.accent;
-  ctx.fillText(folio ? "Tab." : "TAB", tuningX, rowY + 18);
+  if (blood) {
+    drawGarnet(ctx, tuningX, rowY + 17, isActiveRow ? 11 : 7, isActiveRow ? 16 : 11);
+  } else {
+    ctx.font = scrollStyle ? '700 16px Almendra, serif' : `600 11px ${monoFont}`;
+    ctx.fillStyle = !isActiveRow ? c.barNum : scrollStyle ? c.rowActiveBg : c.accent;
+    ctx.fillText(scrollStyle ? "Tab." : "TAB", tuningX, rowY + 18);
+  }
 
+  const tuningFont = blood ? "700 15px Almendra, serif" : `500 13px ${sansFont}`;
   const tuningTextColor = isActiveRow ? c.tuningActiveText : c.tuningText;
   for (let s = 0; s < numStrings; s++) {
     const sy = stringTop + s * stringSpacing;
@@ -443,14 +473,14 @@ function drawRow(p: DrawRowParams) {
     const accidental = rawLabel.slice(1);
 
     if (accidental) {
-      ctx.font = `500 13px ${sansFont}`;
+      ctx.font = tuningFont;
       ctx.fillStyle = tuningTextColor;
       ctx.fillText(baseNote, tuningX - 4, sy + 0.5);
       ctx.font = `500 10px ${sansFont}`;
       ctx.fillStyle = c.tuningAccidental;
       ctx.fillText(accidental, tuningX + 5, sy + 1);
     } else {
-      ctx.font = `500 13px ${sansFont}`;
+      ctx.font = tuningFont;
       ctx.fillStyle = tuningTextColor;
       ctx.fillText(baseNote, tuningX, sy + 0.5);
     }
@@ -466,27 +496,41 @@ function drawRow(p: DrawRowParams) {
     ctx.moveTo(laneLeft, sy);
     ctx.lineTo(rowEndX, sy);
   }
+  if (blood) {
+    // A fine dark edge makes each line look incised into the hide.
+    ctx.save();
+    ctx.strokeStyle = "#000000aa";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.restore();
+  }
   ctx.stroke();
 
   // 3. Measure Barlines, Bar Numbers, Beat Ticks, Sections, REST
-  // Batch barlines into one path
-  ctx.strokeStyle = c.barline;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let mIdx = 0; mIdx < row.measures.length; mIdx++) {
-    const ml = row.measures[mIdx];
-    const bx = Math.round(ml.xStart) + 0.5;
-    if (!folio || mIdx > 0) {
-      ctx.moveTo(bx, rowY + 12);
-      ctx.lineTo(bx, stringBottom + 6);
+  if (blood) {
+    for (const ml of row.measures) {
+      drawBar(ctx, Math.round(ml.xEnd) + .5, rowY + 5, stringBottom + 13);
     }
-    if (mIdx === row.measures.length - 1) {
-      const endBx = Math.round(ml.xEnd) + 0.5;
-      ctx.moveTo(endBx, rowY + 12);
-      ctx.lineTo(endBx, stringBottom + 6);
+  } else {
+    // Batch barlines into one path
+    ctx.strokeStyle = c.barline;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let mIdx = 0; mIdx < row.measures.length; mIdx++) {
+      const ml = row.measures[mIdx];
+      const bx = Math.round(ml.xStart) + 0.5;
+      if (!scrollStyle || mIdx > 0) {
+        ctx.moveTo(bx, rowY + 12);
+        ctx.lineTo(bx, stringBottom + 6);
+      }
+      if (mIdx === row.measures.length - 1) {
+        const endBx = Math.round(ml.xEnd) + 0.5;
+        ctx.moveTo(endBx, rowY + 12);
+        ctx.lineTo(endBx, stringBottom + 6);
+      }
     }
+    ctx.stroke();
   }
-  ctx.stroke();
 
   // Batch beat ticks into one path
   ctx.strokeStyle = c.beatTick;
@@ -497,10 +541,6 @@ function drawRow(p: DrawRowParams) {
     const beatsInMeasure = Math.max(1, Math.round(m.durationBeats));
     for (let b = 1; b < beatsInMeasure; b++) {
       const tx = Math.round(beatToX(m.startBeat + b)) + 0.5;
-      if (pulse) {
-        ctx.fillStyle = c.beatTick;
-        ctx.fillRect(tx - 1.5, rowY + 15, 3, 3);
-      }
       ctx.moveTo(tx, rowY + 23);
       ctx.lineTo(tx, rowY + 29);
     }
@@ -518,19 +558,19 @@ function drawRow(p: DrawRowParams) {
       playheadBeat >= m.startBeat - 0.001 &&
       playheadBeat < m.startBeat + m.durationBeats;
 
-    ctx.font = `${isCurrentMeasure ? "600" : "500"} 10px ${monoFont}`;
+    ctx.font = blood ? "700 14px Almendra, serif" : `${isCurrentMeasure ? "600" : "500"} 10px ${monoFont}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillStyle = isCurrentMeasure ? c.accent : c.barNum;
-    ctx.fillText(pulse ? String(m.number).padStart(3, "0") : String(m.number), mx + 7, rowY + 14);
+    ctx.fillText(String(m.number), mx + 7, rowY + 14);
 
     if (m.section) {
       const secLabel = m.section.toUpperCase();
-      ctx.font = `600 9.5px ${sansFont}`;
+      const secX = blood ? mx + 15 + ctx.measureText(String(m.number)).width : mx + 28;
+      ctx.font = blood ? "700 12px Almendra, serif" : `600 9.5px ${sansFont}`;
       const secW = ctx.measureText(secLabel).width + 10;
-      const secX = mx + (pulse ? 34 : 28);
       const secY = rowY + 7;
-      drawRoundedRect(ctx, secX, secY, secW, 14, pulse ? 0 : dusk ? 7 : 4);
+      drawRoundedRect(ctx, secX, secY, secW, 14, blood ? 0 : 4);
       ctx.fillStyle = c.sectionBg;
       ctx.fill();
       ctx.strokeStyle = c.sectionBorder;
@@ -569,7 +609,7 @@ function drawRow(p: DrawRowParams) {
         : c.chordBar;
     ctx.fillRect(cx - 1, rowY + 17, 2, 13);
 
-    ctx.font = `${isActiveChord ? "600" : "500"} 11.5px ${sansFont}`;
+    ctx.font = blood ? "700 14px Almendra, serif" : `${isActiveChord ? "600" : "500"} 11.5px ${sansFont}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.fillStyle = isActiveChord
@@ -716,45 +756,40 @@ function drawRow(p: DrawRowParams) {
 
   // 6. Playhead & Soft Trailing Wake on Active Row
   if (isActiveRow && playheadX >= laneLeft - 1 && playheadX <= laneRight + 2) {
-    const wakeWidth = folio ? 14 : dusk ? 88 : 54;
-    const wakeLeft = Math.max(GUTTER_WIDTH, playheadX - wakeWidth);
+    // Keep the needle below section and chord labels.
+    const needleTop = blood ? rowY + ROW_HEADER_HEIGHT - 8 : rowY;
+    const wakeWidth = scrollStyle ? 14 : 54;
+    const wakeLeft = Math.max(laneLeft, playheadX - wakeWidth);
     if (playheadX > wakeLeft) {
       const wakeGrad = ctx.createLinearGradient(wakeLeft, 0, playheadX, 0);
       wakeGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
       wakeGrad.addColorStop(1, c.playheadWake);
       ctx.fillStyle = wakeGrad;
-      ctx.fillRect(wakeLeft, rowY, playheadX - wakeLeft, ROW_HEIGHT);
+      ctx.fillRect(wakeLeft, needleTop, playheadX - wakeLeft, rowY + ROW_HEIGHT - needleTop);
     }
 
     // Crisp layered glow (no expensive shadowBlur)
     ctx.fillStyle = c.accentGlow;
-    ctx.fillRect(playheadX - 3, rowY + 4, 6, ROW_HEIGHT - 8);
-
-    ctx.strokeStyle = c.accent;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(playheadX, rowY + 4);
-    ctx.lineTo(playheadX, rowY + ROW_HEIGHT - 4);
-    ctx.stroke();
+    ctx.fillRect(playheadX - 3, needleTop + 4, 6, rowY + ROW_HEIGHT - needleTop - 8);
 
     ctx.fillStyle = c.accent;
-    ctx.beginPath();
-    if (dusk) {
-      // Match the four-point star in the fret inlays.
-      ctx.moveTo(playheadX, rowY);
-      for (const [dx, dy] of [[6, 6], [0, 12], [-6, 6], [0, 0]]) {
-        ctx.quadraticCurveTo(playheadX, rowY + 6, playheadX + dx, rowY + dy);
-      }
-    } else if (pulse) {
-      ctx.rect(playheadX - 4, rowY, 8, 5);
+    if (blood) {
+      ctx.beginPath();
+      ctx.moveTo(playheadX - 1.5, needleTop);
+      ctx.lineTo(playheadX + 1.5, needleTop);
+      ctx.lineTo(playheadX, rowY + ROW_HEIGHT);
+      ctx.fill();
+      drawGarnet(ctx, playheadX, rowY - 3, 9, 13);
     } else {
-      const markerTop = rowY + (folio ? 4 : 1);
+      ctx.fillRect(playheadX - 1, rowY + 4, 2, ROW_HEIGHT - 8);
+      ctx.beginPath();
+      const markerTop = rowY + (scrollStyle ? 4 : 1);
       ctx.moveTo(playheadX - 5, markerTop);
       ctx.lineTo(playheadX + 5, markerTop);
       ctx.lineTo(playheadX, markerTop + 6.5);
+      ctx.closePath();
+      ctx.fill();
     }
-    ctx.closePath();
-    ctx.fill();
   }
 
   // 7. Pass B: Fret Numbers & Active Attack Pills
@@ -789,7 +824,11 @@ function drawRow(p: DrawRowParams) {
     const pillH = Math.max(15, 21 * fontScale);
 
     ctx.font = `700 ${fontSize}px ${FRET_FONT}`;
-    if (isHit) {
+    if (blood && isHit) {
+      drawGarnet(ctx, nx, ny, pillW, pillH + 3);
+      ctx.fillStyle = c.noteUpcoming;
+      ctx.fillText(label, nx, ny + .5);
+    } else if (isHit) {
       // Soft outer halo without Gaussian shadowBlur
       ctx.fillStyle = c.accentGlow;
       drawRoundedRect(
@@ -798,7 +837,7 @@ function drawRow(p: DrawRowParams) {
         ny - pillH / 2 - 2.5,
         pillW + 5,
         pillH + 5,
-        pulse ? 0 : noteRadius + 2
+        noteRadius + 2
       );
       ctx.fill();
 
@@ -853,23 +892,15 @@ function drawRow(p: DrawRowParams) {
 
   // End row clip and stroke the paper edge
   ctx.restore();
+  if (blood) {
+    drawIronwork(ctx, p.spindle, rowY, width, ROW_HEIGHT);
+    return;
+  }
   traceRow();
   ctx.strokeStyle = isActiveRow ? c.rowActiveBorder : c.rowBorder;
   ctx.lineWidth = 1;
   ctx.stroke();
-  if (folio) drawSpindle(ctx, p.spindle, rowY, width, ROW_HEIGHT, "right");
-
-  if (pulse) {
-    // Four step lights track progress through the current measure.
-    const measure = isActiveRow && row.measures.find(({ measure: m }) =>
-      playheadBeat >= m.startBeat && playheadBeat < m.startBeat + m.durationBeats
-    )?.measure;
-    const phase = measure ? (playheadBeat - measure.startBeat) / measure.durationBeats : -1;
-    for (let step = 0; step < 4; step++) {
-      ctx.fillStyle = phase >= step / 4 ? c.accent : c.beatTick;
-      ctx.fillRect(GUTTER_WIDTH / 2 - 13 + step * 7, rowY + 29, 5, 2);
-    }
-  }
+  if (scrollStyle) drawSpindle(ctx, p.spindle, rowY, width, ROW_HEIGHT, "right");
 }
 
 /**
@@ -898,12 +929,13 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
 
   const [canvasDims, setCanvasDims] = useState({ width: 1000, height: 700 });
 
-  const laneLeft = GUTTER_WIDTH;
-  const folio = theme.id === "folio";
-  const rightPadding = folio ? SCROLL_MARGIN : RIGHT_PADDING;
-  const rowGap = folio ? SCROLL_GAP : ROW_GAP;
+  const blood = theme.id === "blood";
+  const laneLeft = blood ? 70 : GUTTER_WIDTH;
+  const scrollStyle = isScrollTheme(theme.id);
+  const rightPadding = blood ? BLOOD_MARGIN : scrollStyle ? SCROLL_MARGIN : RIGHT_PADDING;
+  const rowGap = blood ? BLOOD_GAP : scrollStyle ? SCROLL_GAP : ROW_GAP;
   const stride = ROW_HEIGHT + rowGap;
-  const topPad = folio ? SCROLL_BLEED + 3 : TOP_CANVAS_PAD;
+  const topPad = scrollStyle ? SCROLL_BLEED + 3 : TOP_CANVAS_PAD;
   const laneRight = Math.max(laneLeft + 200, canvasDims.width - rightPadding);
   const laneWidth = laneRight - laneLeft;
 
@@ -941,7 +973,7 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
     topPad +
     Math.max(1, rows.length) * stride -
     rowGap +
-    (folio ? SCROLL_BLEED + 3 : BOTTOM_CANVAS_PAD);
+    (scrollStyle ? SCROLL_BLEED + 3 : BOTTOM_CANVAS_PAD);
 
   const measureHasNotes = useMemo(() => {
     const set = new Set<number>();
@@ -1014,7 +1046,7 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
     let vellum: ReturnType<typeof makeVellum> = null;
     let spindle: HTMLImageElement | null = null;
     let activeVellum: ReturnType<typeof makeVellum> = null;
-    const bleed = theme.id === "folio" ? SCROLL_BLEED : 0;
+    const bleed = scrollStyle ? SCROLL_BLEED : 0;
     const bitmapHeight = ROW_HEIGHT + 2 * bleed;
     const rowCache = new Map<string, HTMLCanvasElement>();
 
@@ -1210,7 +1242,7 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
     const unsub = engine.subscribe(() => scheduleRender(false));
     window.addEventListener("scroll", onScroll, { passive: true });
 
-    if (theme.id === "folio") {
+    if (scrollStyle) {
       const roll = new Image();
       roll.onload = () => {
         if (disposed) return;
@@ -1218,16 +1250,21 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
         rowCache.clear();
         scheduleRender(true);
       };
-      roll.src = "/themes/scroll-spindle.webp";
+      roll.src = blood ? "/themes/blood-spindle.webp" : "/themes/scroll-spindle.webp";
       const image = new Image();
       image.onload = () => {
         if (disposed) return;
-        vellum = makeVellum(ctx, image, c.rowBg);
-        activeVellum = makeVellum(ctx, image, c.rowActiveBg);
+        if (blood) {
+          vellum = makeHide(ctx, image, canvasDims.width, ROW_HEIGHT, dpr, false);
+          activeVellum = makeHide(ctx, image, canvasDims.width, ROW_HEIGHT, dpr, true);
+        } else {
+          vellum = makeVellum(ctx, image, c.rowBg);
+          activeVellum = makeVellum(ctx, image, c.rowActiveBg);
+        }
         rowCache.clear();
         scheduleRender(true);
       };
-      image.src = "/themes/vellum.webp";
+      image.src = blood ? "/themes/blood-hide.webp" : "/themes/vellum.webp";
     }
 
     scheduleRender(true);
@@ -1259,6 +1296,8 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
     totalContentHeight,
     topPad,
     stride,
+    blood,
+    scrollStyle,
     theme,
     measureHasNotes,
   ]);
@@ -1270,10 +1309,10 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
     const outerRect = outerEl.getBoundingClientRect();
     const localX = clientX - outerRect.left;
     const worldY = clientY - outerRect.top;
-    if (localX < GUTTER_WIDTH) return null;
+    if (localX < laneLeft) return null;
 
     // Split the space between staves so a lifted edge selects its own row.
-    const rawRowIdx = Math.floor((worldY - topPad + (folio ? rowGap / 2 : 0)) / stride);
+    const rawRowIdx = Math.floor((worldY - topPad + (scrollStyle ? rowGap / 2 : 0)) / stride);
     const rowIdx = Math.max(0, Math.min(rows.length - 1, rawRowIdx));
     const row = rows[rowIdx];
 
@@ -1319,7 +1358,7 @@ export const TabSheet: React.FC<TabSheetProps> = React.memo(function TabSheet({
   return (
     <div
       ref={outerRef}
-      className="relative w-full select-none"
+      className="tab-sheet relative w-full select-none"
       style={{ height: totalContentHeight, contain: "layout style" }}
     >
       <canvas

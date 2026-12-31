@@ -53,7 +53,6 @@ import { PerformanceVideo, validVideo, youtubeIdPattern } from "@/lib/videoSync"
 import { FretboardView } from "./FretboardView";
 import { TabSearchModal } from "./TabSearchModal";
 import { PerformancePanel } from "./PerformancePanel";
-import { PulseTrace } from "./PulseTrace";
 import { TabSheet } from "./TabSheet";
 import { preloadYouTubeApi } from "./YouTubePlayer";
 
@@ -77,28 +76,6 @@ function formatDuration(seconds: number): string {
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, "0")}`;
 }
-
-const BrandGlyph: React.FC<{ accent: string; accent2: string }> = React.memo(
-  function BrandGlyph({ accent, accent2 }) {
-    return (
-      <svg
-        width="20"
-        height="16"
-        viewBox="0 0 24 20"
-        aria-label="torotab"
-        className="block text-fg-2"
-      >
-        <g fill="currentColor" opacity="0.55">
-          {[2, 5, 8, 11, 14, 17].map((y) => (
-            <rect key={y} x="0" y={y} width="24" height="1" />
-          ))}
-        </g>
-        <rect x="6" y="12" width="4.5" height="4.5" rx="1.25" fill={accent2} />
-        <rect x="14" y="6" width="5" height="5" rx="1.5" fill={accent} />
-      </svg>
-    );
-  }
-);
 
 const PlayGlyph: React.FC = () => (
   <svg width="11" height="13" viewBox="0 0 13 15" aria-hidden="true">
@@ -188,7 +165,7 @@ const Toggle: React.FC<ToggleProps> = ({
     aria-pressed={on}
     onClick={onClick}
     title={title}
-    className={`flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-[13px] font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
+    className={`transport-toggle flex h-8 shrink-0 items-center gap-2 rounded-md px-2.5 text-[13px] font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
       on
         ? "bg-fg-0/[0.08] text-fg-0"
         : "text-fg-2 hover:bg-fg-0/[0.05] hover:text-fg-0"
@@ -213,6 +190,7 @@ const ThemeDropup: React.FC<{
 }> = React.memo(function ThemeDropup({ themeId, onSelect }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const active = THEMES[themeId];
 
   // The controls wrap on narrow screens. Keep the menu within the viewport
@@ -226,10 +204,14 @@ const ThemeDropup: React.FC<{
       menu.style.right = Math.min(0, bounds.right - menu.offsetWidth - 12) + "px";
       menu.style.maxHeight = Math.max(80, bounds.top - 22) + "px";
     };
-    position();
+    // The parent's layout effect applies the new fonts and control sizes.
+    const frame = requestAnimationFrame(position);
     window.addEventListener("resize", position);
-    return () => window.removeEventListener("resize", position);
-  }, [open]);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", position);
+    };
+  }, [open, themeId]);
 
   useEffect(() => {
     if (!open) return;
@@ -239,7 +221,10 @@ const ThemeDropup: React.FC<{
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
@@ -250,14 +235,23 @@ const ThemeDropup: React.FC<{
   }, [open]);
 
   return (
-    <div ref={rootRef} className="relative">
+    <div
+      ref={rootRef}
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.code === "Space" && (open || triggerRef.current?.matches(":focus-visible"))) {
+          e.stopPropagation();
+        }
+      }}
+    >
       <button
         type="button"
-        aria-haspopup="listbox"
+        ref={triggerRef}
+        aria-controls={open ? "theme-menu" : undefined}
         aria-expanded={open}
         aria-label="Select theme"
         onClick={() => setOpen((v) => !v)}
-        className={`flex h-8 items-center gap-2 rounded-md px-2 text-[13px] text-fg-0 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
+        className={`theme-trigger flex h-8 items-center gap-2 rounded-md px-2 text-[13px] text-fg-0 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60 ${
           open ? "bg-fg-0/[0.08]" : "hover:bg-fg-0/[0.06]"
         }`}
       >
@@ -281,11 +275,12 @@ const ThemeDropup: React.FC<{
 
       {open && (
         <div
-          role="listbox"
+          id="theme-menu"
+          role="group"
           aria-label="Themes"
           className="theme-menu absolute right-0 bottom-full z-50 mb-2.5 w-[min(17rem,90vw)] overflow-y-auto origin-bottom-right rounded-lg border border-line-2/85 bg-ink-1 p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.65)] backdrop-blur-xl"
         >
-          <div className="px-2 pt-1 pb-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-fg-3">
+          <div className="px-2 pt-1 pb-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-fg-2">
             Theme
           </div>
           <div className="flex flex-col gap-0.5">
@@ -296,11 +291,11 @@ const ThemeDropup: React.FC<{
                 <button
                   key={id}
                   type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  onClick={() => {
+                  aria-pressed={isSelected}
+                  onClick={(event) => {
                     onSelect(id);
                     setOpen(false);
+                    if (event.detail === 0) triggerRef.current?.focus();
                   }}
                   className={`group flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-100 cursor-pointer ${
                     isSelected
@@ -363,6 +358,29 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
   const [song, setSong] = useState<TabSong | null>(
     () => initialBundle?.song ?? null
   );
+  const titleRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const title = titleRef.current;
+    if (themeId !== "blood" || !title) return;
+
+    // Balanced lines can be much narrower than the heading's layout box.
+    const text = document.createRange();
+    text.selectNodeContents(title);
+    const alignHilts = () => {
+      const width = text.getBoundingClientRect().width;
+      title.parentElement?.style.setProperty("--title-half-width", `${width / 2}px`);
+    };
+    const observer = new ResizeObserver(alignHilts);
+    observer.observe(title);
+    document.fonts.addEventListener("loadingdone", alignHilts);
+    alignHilts();
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", alignHilts);
+      title.parentElement?.style.removeProperty("--title-half-width");
+    };
+  }, [themeId, song?.title]);
+
   const [tones, setTones] = useState<(GuitarTone | undefined)[]>(() =>
     initialBundle?.song ? initialBundle.song.tracks.map(() => undefined) : []
   );
@@ -458,8 +476,6 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
     [engine]
   );
 
-  const traceProgressRef = useRef<HTMLDivElement>(null);
-
   // Zero-re-render dock playhead telemetry loop (updates DOM directly, 0% CPU when idle!)
   useEffect(() => {
     let rafId = 0;
@@ -498,11 +514,6 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
         scrubberThumbRef.current.style.left = `${ratio * 100}%`;
       }
 
-      if (traceProgressRef.current && song?.totalBeats) {
-        const progress = Math.min(1, Math.max(0, beat / song.totalBeats));
-        traceProgressRef.current.style.setProperty("--position", `${progress * 100}%`);
-      }
-
       const roundedBeat = Math.round(beat);
       if (scrubberSliderRef.current && roundedBeat !== lastAriaBeat) {
         lastAriaBeat = roundedBeat;
@@ -538,7 +549,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
       if (rafId !== 0) cancelAnimationFrame(rafId);
       unsub();
     };
-  }, [engine, song, persistSession, themeId]);
+  }, [engine, song, persistSession]);
 
   // Sync settings to localStorage whenever they change (after initial hydration)
   useEffect(() => {
@@ -1397,7 +1408,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
       {/* Naturally scrolling page content */}
       <div className="relative z-10 mx-auto w-full max-w-[1680px] px-3 pt-6 pb-56 sm:pb-40 xl:pb-32 sm:px-5 sm:pt-8 lg:px-6">
         {/* TOP NAV */}
-        <header className="flex items-center justify-between gap-4">
+        <header className="player-header flex items-center justify-between gap-4">
           <a
             href="#top"
             onClick={(e) => {
@@ -1406,23 +1417,14 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
             }}
             className="group flex items-center gap-2.5 rounded-lg py-1 pr-2 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
           >
-            {themeId === "nord" || themeId === "folio" ? (
-              <Image
-                src={`/themes/${themeId}-logo.svg`}
-                className="brand-logo"
-                alt=""
-                width={36}
-                height={36}
-                unoptimized
-              />
-            ) : (
-              <div className="paper-card grid h-9 w-9 place-items-center rounded-lg bg-ink-1 ring-1 ring-inset ring-line transition-colors duration-150 group-hover:ring-line-2">
-                <BrandGlyph
-                  accent={theme.css.accent}
-                  accent2={theme.css.accent2}
-                />
-              </div>
-            )}
+            <Image
+              src={`/themes/${themeId}-logo.svg`}
+              className="brand-logo"
+              alt=""
+              width={36}
+              height={36}
+              unoptimized
+            />
             <span className="wordmark font-mono text-[14px] font-semibold tracking-tight text-fg-0">
               torotab
             </span>
@@ -1444,7 +1446,11 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
               title={`Search tabs (${isMac ? "⌘K" : "Ctrl K"})`}
               className="grid h-9 w-9 place-items-center rounded-md border border-line bg-ink-1 text-fg-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.35)] transition-all duration-150 hover:border-line-2 hover:bg-ink-2 hover:text-fg-0 active:translate-y-px cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
             >
-              <Search className="h-4 w-4" strokeWidth={2} />
+              {themeId === "folio" ? (
+                <Image src="/themes/folio-search.svg" alt="" width={21} height={21} unoptimized />
+              ) : (
+                <Search className="h-4 w-4" strokeWidth={2} />
+              )}
             </button>
 
             {/* Load Tab button */}
@@ -1454,10 +1460,14 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
               title="Load a tab from your computer — or drop a file anywhere"
               className="group flex h-9 items-center gap-2.5 rounded-md border border-line bg-ink-1 px-3.5 text-[13px] font-medium tracking-[-0.01em] text-fg-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_1px_2px_rgba(0,0,0,0.35)] transition-all duration-150 hover:border-line-2 hover:bg-ink-2 active:translate-y-px cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
             >
-              <FolderOpen
-                className="h-3.5 w-3.5 text-amber transition-transform duration-150 group-hover:-translate-y-0.5"
-                strokeWidth={2}
-              />
+              {themeId === "folio" ? (
+                <Image src="/themes/folio-load.svg" alt="" width={22} height={22} unoptimized />
+              ) : (
+                <FolderOpen
+                  className="h-3.5 w-3.5 text-amber transition-transform duration-150 group-hover:-translate-y-0.5"
+                  strokeWidth={2}
+                />
+              )}
               <span>{isDraggingFile ? "Release to load" : "Load tab"}</span>
               <span
                 aria-hidden="true"
@@ -1477,7 +1487,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
                 song ? "text-fg-0" : "text-fg-2"
               }`}
             >
-              {song ? song.title : "No tab loaded"}
+              <span ref={titleRef}>{song ? song.title : "No tab loaded"}</span>
             </h1>
             {song && (
               <p className="mt-2 text-[15px] text-fg-1">
@@ -1493,9 +1503,6 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
               </p>
             )}
           </div>
-          {themeId === "pulse" && song && activeTrack && (
-            <PulseTrace song={song} track={activeTrack} progressRef={traceProgressRef} />
-          )}
         </div>
 
         {/* Error Banner */}
@@ -1617,7 +1624,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
               : "border-line-2/75"
           }`}
         >
-          <div className="flex flex-wrap items-center gap-x-1 gap-y-2.5">
+          <div className="transport-controls flex flex-wrap items-center gap-x-1 gap-y-2.5">
             {/* Play/Pause */}
             <button
               type="button"
@@ -1729,7 +1736,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
             <div ref={setSourceSlot} className="empty:hidden" />
 
             {/* Tempo */}
-            <div className="ml-auto flex shrink-0 items-center gap-2 px-1 min-[1400px]:ml-0">
+            <div className="transport-tempo ml-auto flex shrink-0 items-center gap-2 px-1 min-[1400px]:ml-0">
               <div className="flex shrink-0 items-center">
                 <button
                   type="button"

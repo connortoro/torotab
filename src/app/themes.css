@@ -22,21 +22,14 @@
   outline: 1px solid #997635;
   outline-offset: -4px;
 }
-.sample-pulse {
-  border-radius: 3px;
-  color: #ffb64b;
-  background: #211c17;
-  border: 3px solid #c2bdb2;
-  font: 900 22px "Doto Variable", monospace;
-  text-transform: uppercase;
+.sample-blood {
+  color: #ff2846;
+  background: #10090b;
+  font: 400 26px "Pirata One", Almendra, serif;
+  outline: 1px solid #9f1128;
+  outline-offset: -4px;
 }
-.sample-dusk {
-  background: #101d3a url("/themes/dusk.webp") 86% center / cover;
-  color: #fff6fb;
-  text-shadow: 0 1px 4px #081636;
-  font: italic 500 21px "Fraunces Variable", serif;
-}
-:is([data-theme="folio"], [data-theme="pulse"], [data-theme="dusk"]) .song-credit {
+:is([data-theme="folio"], [data-theme="blood"]) .song-credit {
   min-width: 0;
   overflow-wrap: anywhere;
   text-wrap: balance;
@@ -45,6 +38,18 @@
 /* Scroll — ruled vellum, rubricated capitals and gilded compass points. */
 [data-theme="folio"] {
   color-scheme: light;
+  --metal: #815528;
+  --stud: #92571f;
+  --groove: #76471755;
+  --groove-shadow: inset 0 1px 1px #50270d66, 0 1px #fff2ce;
+  --panel-shadow: inset 0 1px #fff4d9, 0 2px 3px #4c2a101c;
+  --control-shadow: inset 0 0 0 1px #82511f80, inset 0 0 5px #8f592339, 0 1px #fff3cf88;
+  --control-bg: #fff0c74d;
+  --control-hover: #ffefbfa6;
+  --gem: radial-gradient(#ffde83 18%, #a62d1f 24%, #6f1212 60%, #db9d46 65%);
+  --bezel: 0 0 0 1px #633513, 1px 1px 2px #6f391a77;
+}
+:is([data-theme="folio"], [data-theme="blood"]) {
   --vellum: url("/themes/vellum.webp");
 }
 [data-theme="folio"] .paper-bg-stage {
@@ -55,31 +60,34 @@
   opacity: .24;
   mix-blend-mode: normal;
 }
-[data-theme="folio"] .paper-grain-overlay { display: none; }
-[data-theme="folio"] :is(.paper-card, .theme-menu, dialog, header button) {
+:is([data-theme="folio"], [data-theme="blood"]) .paper-grain-overlay { display: none; }
+:is([data-theme="folio"], [data-theme="blood"]) :is(.paper-card, .theme-menu, dialog, header button) {
   border-radius: 2px;
   background-image: var(--vellum);
   background-size: 720px;
   background-blend-mode: soft-light;
-  box-shadow: inset 0 1px #fff4d9, 0 2px 3px #4c2a101c;
+  box-shadow: var(--panel-shadow);
 }
-[data-theme="folio"] section.paper-card { border-radius: 14px; }
-[data-theme="folio"] header {
+:is([data-theme="folio"], [data-theme="blood"]) section.paper-card { border-radius: 14px; }
+:is([data-theme="folio"], [data-theme="blood"]) header {
   padding-bottom: 12px;
+}
+[data-theme="folio"] header {
   border-bottom: 1px solid #92673580;
 }
 [data-theme="folio"] .brand-logo {
   filter: drop-shadow(0 1px 1px #4c2a1066);
 }
-[data-theme="folio"] :is(.wordmark, h1, h2, .theme-menu [role="option"] .font-semibold) {
+[data-theme="folio"] :is(.wordmark, h1, h2),
+:is([data-theme="folio"], [data-theme="blood"]) .theme-menu button .font-semibold {
   font-family: Almendra, Georgia, serif;
   font-weight: 700;
 }
-[data-theme="folio"] .wordmark {
+:is([data-theme="folio"], [data-theme="blood"]) .wordmark {
   font-size: 25px;
   letter-spacing: 0;
 }
-[data-theme="folio"] .song-heading {
+:is([data-theme="folio"], [data-theme="blood"]) .song-heading {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -95,7 +103,7 @@
   background: url("/themes/folio.svg") center / contain no-repeat;
 }
 [data-theme="folio"] .song-heading::after { transform: scaleX(-1); }
-[data-theme="folio"] h1 {
+:is([data-theme="folio"], [data-theme="blood"]) h1 {
   font-size: clamp(38px, 4.6vw, 76px);
   line-height: 1;
   letter-spacing: -.025em;
@@ -106,25 +114,182 @@
   font-size: 1.2em;
   text-shadow: 1px 1px #f8de8e, 2px 2px #ab792e;
 }
-[data-theme="folio"] .song-credit p {
+:is([data-theme="folio"], [data-theme="blood"]) .song-credit p {
   font: italic 500 clamp(17px, 1.5vw, 22px) "Fraunces Variable", Georgia, serif;
   color: var(--color-accent-2);
 }
-[data-theme="folio"] footer.paper-card {
-  background-color: var(--color-ink-1);
-  border-top: 1px solid var(--color-line-2);
-  box-shadow: 0 -8px 24px #53341121;
+/* Brass-edged labels cut from the same stock as the score. */
+:is([data-theme="folio"], [data-theme="blood"]) .player-header button {
+  height: 40px;
+  border: 1px solid #805021;
+  border-radius: 4px 2px 5px 3px;
+  background:
+    linear-gradient(#fff1c860, transparent 40%, #9a581d35),
+    var(--vellum) 40% 55% / 560px;
+  box-shadow: inset 0 0 0 2px #ffedb9, inset 0 0 0 3px #a06b31aa,
+    inset 0 0 10px #8b501d99, 0 1px #68411f, 0 3px 4px #552c1438;
+  font: 700 18px Almendra, Georgia, serif;
+  letter-spacing: 0;
+  text-shadow: 0 1px #fff1ce;
 }
-[data-theme="folio"] .transport-play:enabled {
-  outline: 1px solid var(--color-amber);
-  outline-offset: 2px;
-  margin-inline: 3px;
-  box-shadow: inset 0 0 0 2px #711516, inset 0 0 0 3px #eac573, inset 0 -5px 6px #48140966;
+:is([data-theme="folio"], [data-theme="blood"]) .player-header button:first-of-type { width: 40px; }
+:is([data-theme="folio"], [data-theme="blood"]) .player-header kbd {
+  font: 600 12px "Fraunces Variable", Georgia, serif;
+  color: var(--color-fg-1);
 }
-[data-theme="folio"] :is(.theme-menu, dialog) { box-shadow: 0 12px 36px #563a1a40; }
-[data-theme="folio"] dialog input[type="url"] { background: var(--color-ink-0); }
+[data-theme="folio"] .player-header button:hover {
+  color: var(--color-amber);
+  filter: brightness(1.06);
+}
+[data-theme="folio"] .player-header button:active {
+  box-shadow: inset 0 0 8px #80472199;
+}
+
+/* The ruled edge sits behind the controls so the theme menu can open above it. */
+:is([data-theme="folio"], [data-theme="blood"]) footer.paper-card {
+  position: relative;
+  border-color: var(--metal);
+  border-radius: 6px 5px 0 0;
+  background:
+    linear-gradient(90deg, #81410c42, transparent 18px calc(100% - 18px), #81410c42),
+    linear-gradient(#b16b2838, #fff1ce50 22px, #f6dda931),
+    var(--vellum) center 40% / 880px var(--color-ink-1);
+  box-shadow: inset 0 0 14px #93551359, 0 -4px 12px #48290f40;
+  padding-top: 20px;
+  background-blend-mode: normal;
+  backdrop-filter: none;
+}
+:is([data-theme="folio"], [data-theme="blood"]) footer.paper-card::before {
+  content: "";
+  position: absolute;
+  inset: -11px 0 auto;
+  height: 20px;
+  pointer-events: none;
+  background: url("/themes/folio-rule.svg") center / contain no-repeat;
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls > span[aria-hidden] {
+  background: linear-gradient(transparent, var(--metal) 30% 70%, transparent);
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls > span[aria-hidden]::before {
+  content: "";
+  display: block;
+  width: 5px;
+  height: 5px;
+  margin: 7px -2px;
+  background: var(--stud);
+  rotate: 45deg;
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-play {
+  position: relative;
+  isolation: isolate;
+  margin-inline: 5px;
+  background: transparent;
+  color: #ffe49b;
+  filter: drop-shadow(0 2px 1px #47200980);
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-play::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -5px;
+  background: url("/themes/folio-seal.svg") center / contain no-repeat;
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-play:enabled:hover::before { filter: brightness(1.18); }
+:is([data-theme="folio"], [data-theme="blood"]) .transport-play:disabled { filter: grayscale(.8); opacity: .6; }
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls :is(select, label, button:not(.transport-play, .tabular-nums, .theme-menu button)) {
+  font: 700 16px Almendra, Georgia, serif;
+  border-radius: 2px;
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls label > span { width: 52px; }
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls .tabular-nums {
+  font: 550 13px "Fraunces Variable", Georgia, serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-fg-1);
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-tempo button:enabled.tabular-nums { color: var(--color-accent-2); }
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls :is(select, .theme-trigger, button[role="switch"], .transport-toggle) {
+  box-shadow: var(--control-shadow);
+  background-color: var(--control-bg);
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls :is(select:hover, button:enabled:not(.transport-play, .theme-menu button):hover, button[aria-expanded="true"]) {
+  background-color: var(--control-hover);
+  color: var(--color-amber-hi);
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls > button[aria-pressed="true"] {
+  color: var(--color-accent-2);
+  box-shadow: inset 0 0 0 1px #23477599, inset 0 0 6px #23477533;
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls .transport-toggle span,
+:is([data-theme="folio"], [data-theme="blood"]) .theme-trigger span span {
+  border-radius: 1px;
+  rotate: 45deg;
+  box-shadow: 0 0 0 1px #ffdf8d, 0 0 0 2px #875727;
+}
+:is([data-theme="folio"], [data-theme="blood"]) .theme-trigger span span { width: 8px; height: 8px; margin: 0 2px; }
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls button[role="switch"] > span {
+  box-shadow: inset 0 1px 3px #4e270b99, 0 1px #ffefbe;
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls button[role="switch"] span span {
+  background: linear-gradient(#fff5bd, #b87b2b);
+  box-shadow: 0 0 0 1px #784617;
+}
+
+/* Inked grooves with gilt, lozenge-shaped markers. */
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls [role="slider"] > div:first-child {
+  background: var(--groove);
+  box-shadow: var(--groove-shadow);
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls input.studio-slider::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--color-amber) var(--fill), var(--groove) var(--fill));
+  box-shadow: var(--groove-shadow);
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls input.studio-slider::-moz-range-track { background: var(--groove); }
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls input.studio-slider::-webkit-slider-thumb {
+  border-radius: 2px;
+  rotate: 45deg;
+  background: var(--gem);
+  box-shadow: var(--bezel);
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls input.studio-slider::-moz-range-thumb {
+  border-radius: 2px;
+  rotate: 45deg;
+  background: var(--gem);
+  box-shadow: var(--bezel);
+}
+:is([data-theme="folio"], [data-theme="blood"]) .transport-controls [role="slider"] > div:last-child {
+  border-radius: 2px;
+  rotate: 45deg;
+  background: var(--color-amber);
+  box-shadow: inset 0 0 0 2px #efc579, 0 0 0 1px #633513;
+  opacity: 1;
+}
+:is([data-theme="folio"], [data-theme="blood"]) :is(.player-header, .transport-controls) :is(button, select, input, [role="slider"]):focus-visible {
+  outline: 2px solid var(--color-accent-2);
+  outline-offset: 3px;
+}
 @media (width < 640px) {
-  [data-theme="folio"] .song-heading { gap: 8px; margin-block: 20px 24px; }
+  :is([data-theme="folio"], [data-theme="blood"]) .player-header button { padding-inline: 8px; gap: 5px; font-size: 16px; }
+  :is([data-theme="folio"], [data-theme="blood"]) .player-header button:first-of-type { padding: 0; flex-shrink: 0; }
+  :is([data-theme="folio"], [data-theme="blood"]) .player-header a { padding-right: 0; gap: 6px; }
+  :is([data-theme="folio"], [data-theme="blood"]) .transport-controls { justify-content: center; gap: 9px 4px; }
+  :is([data-theme="folio"], [data-theme="blood"]) .transport-controls > span[aria-hidden] { display: none; }
+  :is([data-theme="folio"], [data-theme="blood"]) .transport-controls :is(select, .theme-trigger, button[role="switch"], .transport-toggle) {
+    font-size: 15px;
+    padding-left: 6px;
+    column-gap: 5px;
+  }
+  :is([data-theme="folio"], [data-theme="blood"]) .transport-controls button[aria-pressed] { padding-inline: 6px; }
+  :is([data-theme="folio"], [data-theme="blood"]) .transport-tempo { margin-left: 0; gap: 3px; }
+}
+@media (width < 390px) {
+  :is([data-theme="folio"], [data-theme="blood"]) .transport-tempo .studio-slider { width: 54px; }
+  :is([data-theme="folio"], [data-theme="blood"]) .transport-controls select { max-width: 126px; }
+  :is([data-theme="folio"], [data-theme="blood"]) footer.paper-card { padding-inline: 9px; }
+}
+:is([data-theme="folio"], [data-theme="blood"]) :is(.theme-menu, dialog) { box-shadow: 0 12px 36px #563a1a40; }
+:is([data-theme="folio"], [data-theme="blood"]) dialog input[type="url"] { background: var(--color-ink-0); }
+@media (width < 640px) {
+  :is([data-theme="folio"], [data-theme="blood"]) .song-heading { gap: 8px; margin-block: 20px 24px; }
   [data-theme="folio"] .song-heading::before,
   [data-theme="folio"] .song-heading::after {
     min-width: 0;
@@ -135,227 +300,156 @@
   }
 }
 
-/* Pulse — powder-coated sampler chassis with a recessed amber display. */
-[data-theme="pulse"] body { font-family: "Space Grotesk Variable", sans-serif; }
-[data-theme="pulse"] .paper-grain-overlay { display: none; }
-[data-theme="pulse"] .paper-bg-stage { background: #171716; }
-[data-theme="pulse"] .paper-bg-tooth { opacity: .17; }
-[data-theme="pulse"] :is(.paper-card, dialog, .theme-menu, button, select, header a) {
-  border-radius: 5px;
-}
-[data-theme="pulse"] :is(header button, .paper-card, dialog, .theme-menu) {
-  box-shadow: inset 0 1px #ffffff18, 0 2px 0 #090909, 0 4px 6px #0003;
-}
-[data-theme="pulse"] :is(header, footer, .song-credit p) {
-  font-family: var(--font-jetbrains), monospace;
-}
-[data-theme="pulse"] .wordmark {
-  font: 900 24px "Doto Variable", monospace;
-  color: #ff8851;
-  text-transform: uppercase;
-}
-[data-theme="pulse"] .song-heading {
-  display: flex;
-  gap: 5%;
-  justify-content: space-between;
-  align-items: center;
-  text-align: left;
-  padding: 25px clamp(25px, 3vw, 52px);
-  margin-block: 24px 28px;
-  background: url("/textures/paper-grain.png") center / 280px, linear-gradient(#e7e4d9, #ccc9bd);
-  background-blend-mode: soft-light;
-  border-radius: 7px;
-  box-shadow: inset 0 1px #fff, inset 0 -2px #aaa699, 0 3px #706e65, 0 6px 10px #0009;
-  position: relative;
-}
-[data-theme="pulse"] .song-heading::before {
-  content: "";
-  position: absolute;
-  inset: 9px;
-  pointer-events: none;
-  --screw: radial-gradient(circle, #4a4843 1px, #959388 1.5px, #b3b1a8 3px, #77766f 3.5px, transparent 4px);
-  background: var(--screw) left top, var(--screw) right top, var(--screw) left bottom, var(--screw) right bottom;
-  background-size: 9px 9px;
-  background-repeat: no-repeat;
-}
-[data-theme="pulse"] .song-credit::before {
-  content: "";
-  display: block;
-  width: 78px;
-  height: 5px;
-  margin-bottom: 9px;
-  background: linear-gradient(90deg, #262623 30%, transparent 30% 34%, #ec5021 34% 64%, transparent 64% 68%, #e69c21 68%);
-}
-[data-theme="pulse"] h1 {
-  font: 700 clamp(38px, 4.6vw, 78px)/.98 "Barlow Condensed", sans-serif;
-  letter-spacing: -.02em;
-  color: #22221f;
-  text-transform: uppercase;
-}
-[data-theme="pulse"] .song-credit p {
-  color: #494942;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  margin-top: 10px;
-}
-[data-theme="pulse"] .song-credit p span { color: inherit; }
-.pulse-trace {
-  flex: 0 0 39%;
-  background: linear-gradient(165deg, #342a20, #1b1612 55%);
-  color: #ffa53e;
-  border: 5px solid #353532;
-  border-radius: 5px;
-  box-shadow: 0 1px 1px #fff, 0 -1px 2px #0009, inset 0 3px 8px #000b;
-  padding: 14px 16px 8px;
-}
-.pulse-meter {
-  position: relative;
-  background: repeating-linear-gradient(90deg, #ffc16620 0 1px, transparent 1px 12.5%);
-}
-.pulse-meter svg { width: 100%; height: 52px; filter: drop-shadow(0 0 3px #ff821d55); }
-.pulse-meter path:last-child { clip-path: inset(0 calc(100% - var(--position, 0%)) 0 0); }
-.pulse-meter::after {
-  content: "";
-  position: absolute;
-  inset: -4px auto -4px var(--position, 0%);
-  width: 2px;
-  background: #ffe3a8;
-  box-shadow: 0 0 6px #ff8a00;
-}
-.pulse-readout {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 12px;
-  padding-top: 5px;
-  border-top: 1px solid #ffad4266;
-  font: 900 16px "Doto Variable", monospace;
-  text-transform: uppercase;
-  text-shadow: 0 0 6px #ff8a0055;
-}
-[data-theme="pulse"] .transport-play:enabled {
-  box-shadow: inset 0 1px #ffbc89, inset 0 -3px #bb461c, 0 2px 3px #000a;
-}
-[data-theme="pulse"] footer.paper-card {
-  background: linear-gradient(#343431, #252524);
-  border-top: 1px solid #65655f;
-  box-shadow: inset 0 2px #ffffff0b, 0 -6px 22px #0008;
-}
-[data-theme="pulse"] input.studio-slider::-webkit-slider-thumb {
-  border-radius: 1px;
-  width: 7px;
-  background: var(--color-amber);
-}
-[data-theme="pulse"] input.studio-slider::-moz-range-thumb {
-  border-radius: 1px;
-  width: 7px;
-  background: var(--color-amber);
-}
-@media (width < 780px) {
-  [data-theme="pulse"] .song-heading { display: block; padding: 22px; }
-  .pulse-trace { margin-top: 16px; padding: 10px 10px 5px; }
-  .pulse-meter svg { height: 30px; }
-  .pulse-readout { font-size: 14px; }
-}
-
-/* Dusk — anchor the horizon to the credit, even when the title wraps. */
-[data-theme="dusk"] .paper-bg-stage { background: var(--color-ink-0); }
-[data-theme="dusk"] .paper-grain-overlay { display: none; }
-[data-theme="dusk"] .song-heading {
-  position: relative;
-  margin: 0;
-  padding: clamp(34px, 3.3vw, 70px) 18% clamp(126px, 10vw, 200px);
-  color: #fff6db;
-  text-shadow: 0 2px 4px #061536, 0 0 22px #091c42;
-}
-[data-theme="dusk"] .song-heading::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: -76px auto -32px 50%;
-  width: 100vw;
-  transform: translateX(-50%);
-  background:
-    linear-gradient(0deg, var(--color-ink-0), transparent 12%),
-    radial-gradient(ellipse 38% 45% at center, #06123491, transparent),
-    url("/themes/dusk.webp") center / 100% 100% no-repeat;
-}
-[data-theme="dusk"] .song-credit::after {
-  content: "";
-  display: block;
-  margin: 16px auto 0;
-  width: 140px;
-  height: 16px;
-  background: #ffe8b3;
-  clip-path: polygon(0 50%,44% 44%,48% 36%,50% 0,52% 36%,56% 44%,100% 50%,56% 56%,52% 64%,50% 100%,48% 64%,44% 56%);
-}
-[data-theme="dusk"] .wordmark {
-  font: italic 600 22px "Fraunces Variable", Georgia, serif;
-  text-shadow: 0 1px 6px #0a143d;
-}
-[data-theme="dusk"] h1 {
-  font: italic 500 clamp(36px, 4.25vw, 74px)/1.06 "Fraunces Variable", Georgia, serif;
-  letter-spacing: -.035em;
-  color: inherit;
-}
-[data-theme="dusk"] .song-credit p {
-  font-size: clamp(13px, 1.1vw, 17px);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: .18em;
-  color: #fff2dc;
-  margin-top: 14px;
-}
-[data-theme="dusk"] .song-credit p span { color: inherit; }
-[data-theme="dusk"] .video-attachment:not(:empty) {
-  align-self: center;
-  max-width: 100%;
-  background: #111e3bf2;
-  padding: 3px 10px;
-  border-radius: 16px;
-}
-[data-theme="dusk"] :is(header button, header .paper-card, footer button) { border-radius: 99px; }
-[data-theme="dusk"] :is(.paper-card, dialog, .theme-menu, header button) {
-  border-color: #bedbff40;
-  box-shadow: inset 0 1px #fff5ff18, 0 8px 26px #050e272e;
-}
-[data-theme="dusk"] :is(section.paper-card, .theme-menu, dialog, div.paper-card:not(header *)) {
-  border-radius: 16px;
-}
-[data-theme="dusk"] :is(header button, footer.paper-card, .theme-menu) {
-  background: linear-gradient(120deg, #20355aec, #101b36f5);
-  backdrop-filter: blur(22px);
-}
-[data-theme="dusk"] header button:hover { border-color: var(--color-amber); }
-[data-theme="dusk"] footer.paper-card {
-  border-radius: 22px;
-  border-bottom: 1px solid #bedbff40;
-  margin-bottom: 10px;
-  box-shadow: inset 0 1px #fff5ff24, 0 8px 30px #050a2080;
-}
-[data-theme="dusk"] .transport-play:enabled {
-  background: linear-gradient(135deg, #fff3bb, #ff9a77);
-  box-shadow: 0 0 0 3px #ffb68f26, 0 2px 18px #ff977d66;
-}
-@media (width < 800px) {
-  [data-theme="dusk"] .song-heading { padding: 54px 4% 96px; }
-  [data-theme="dusk"] .song-heading::before {
-    background-size: auto, auto, max(100%, 680px) 100%;
-    background-position: center, center, 70% top;
-    background-image:
-      linear-gradient(0deg, var(--color-ink-0), transparent 12%),
-      radial-gradient(ellipse 70% 36% at center, #061234ed, #06123488 60%, transparent),
-      url("/themes/dusk.webp");
-  }
-}
-
 @media (width < 370px) {
-  :is([data-theme="folio"], [data-theme="pulse"], [data-theme="dusk"]) header {
-    gap: 4px;
-  }
-  [data-theme="dusk"] h1 { font-size: 32px; }
-  [data-theme="dusk"] .song-heading::before { background-position: center, center, 78% top; }
-  [data-theme="pulse"] .wordmark { font-size: 19px; }
-  .pulse-readout { font-size: 12px; }
+  :is([data-theme="folio"], [data-theme="blood"]) header { gap: 4px; }
+}
+
+/* Blood — black vellum, iron fittings and scarlet ink. */
+[data-theme="blood"] {
+  --metal: #952337;
+  --stud: #d61833;
+  --groove: #50232b;
+  --groove-shadow: inset 0 1px 2px #000a, 0 1px #ffadad20;
+  --panel-shadow: inset 0 1px #ffada614, 0 3px 8px #0009;
+  --control-shadow: inset 0 1px 4px #0009;
+  --control-bg: #100b0d;
+  --control-hover: #420d19;
+  --gem: linear-gradient(135deg, #ffaca3, #ff153b 40%, #930019 75%, #ef3141);
+  --bezel: 0 0 0 1px #fa6573, 0 0 7px #e4002e77;
+}
+[data-theme="blood"] .paper-bg-tooth {
+  background: var(--vellum) center top / 880px;
+  mix-blend-mode: screen;
+  opacity: .17;
+  filter: grayscale(1) invert(1) contrast(1.25);
+}
+[data-theme="blood"] :is(.paper-card, .theme-menu, dialog) {
+  background-blend-mode: multiply;
+}
+[data-theme="blood"] section.paper-card { border-radius: 3px; }
+[data-theme="blood"] :is(.wordmark, h1, h2) {
+  font-family: "Pirata One", Almendra, Georgia, serif;
+  font-weight: 400;
+  letter-spacing: .012em;
+}
+[data-theme="blood"] .wordmark { font-size: 28px; }
+[data-theme="blood"] .song-credit {
+  width: 100%;
+  --blade: clamp(46px, 15vw, 222px);
+  --clearance: 2px;
+}
+[data-theme="blood"] h1 {
+  position: relative;
+  width: fit-content;
+  max-width: calc(100% - 2 * (var(--blade) + var(--clearance)));
+  margin-inline: auto;
+  font-size: clamp(40px, 5.8vw, 96px);
+  line-height: 1.07;
+  color: #fc4032;
+  text-shadow: none;
+}
+[data-theme="blood"] h1 span {
+  display: block;
+  padding: .08em .06em;
+  margin: -.08em -.06em;
+  background:
+    linear-gradient(#ffddaa8c, #ff442433 33%, #fc001714 65%, #71040b55),
+    url("/themes/blood-enamel.webp") center 32% / 7em auto #f32432;
+  background-blend-mode: screen, normal;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 -.7px 0 #ffc69c) drop-shadow(0 2px 0 #6a0305)
+    drop-shadow(0 4px 4px #000);
+}
+@media (forced-colors: active) {
+  [data-theme="blood"] h1 span { color: CanvasText; filter: none; }
+}
+/* Keep the hilts beside the widest line, even when the title wraps. */
+[data-theme="blood"] h1::before,
+[data-theme="blood"] h1::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  width: var(--blade);
+  aspect-ratio: 732 / 220;
+  top: 50%;
+  translate: 0 -50%;
+  background: url("/themes/blood-blade.webp") center / contain no-repeat;
+  filter: drop-shadow(0 3px 3px #000);
+}
+[data-theme="blood"] h1::before {
+  right: calc(50% + var(--title-half-width, 50%) + var(--clearance));
+  transform: scaleX(-1);
+}
+[data-theme="blood"] h1::after {
+  left: calc(50% + var(--title-half-width, 50%) + var(--clearance));
+}
+[data-theme="blood"] .song-credit p {
+  color: #e4ccbb;
+  letter-spacing: .035em;
+  text-shadow: 0 2px 3px #000;
+}
+[data-theme="blood"] .player-header button {
+  background: #161213;
+  border-color: #39292a;
+  border-radius: 3px;
+  color: #d7c7ba;
+  box-shadow: 0 2px 4px #0006;
+  text-shadow: none;
+}
+[data-theme="blood"] .player-header button svg {
+  width: 17px;
+  height: 17px;
+  color: inherit;
+  stroke-width: 1.65;
+}
+[data-theme="blood"] .player-header kbd { color: var(--color-fg-3); }
+[data-theme="blood"] .player-header button:hover {
+  background: #211819;
+  border-color: #5c383a;
+  color: var(--color-fg-0);
+}
+[data-theme="blood"] .player-header button:active { background: #100c0d; }
+[data-theme="blood"] footer.paper-card {
+  border-radius: 2px 2px 0 0;
+  background:
+    linear-gradient(#6a181633, #14080940 24px),
+    url("/themes/blood-hide.webp") center 4% / cover #190e10;
+  background-blend-mode: normal;
+  border-color: #863d34;
+  box-shadow: 0 -6px 24px #000a;
+}
+[data-theme="blood"] footer.paper-card::before { background-image: url("/themes/blood-rule.svg"); }
+[data-theme="blood"] .transport-play {
+  color: #fff1df;
+  filter: drop-shadow(0 0 7px #df002555);
+}
+[data-theme="blood"] .transport-play::before { filter: hue-rotate(-12deg) saturate(1.5); }
+[data-theme="blood"] .transport-play:enabled:hover::before {
+  filter: hue-rotate(-12deg) saturate(1.5) brightness(1.25);
+}
+[data-theme="blood"] .transport-controls > button[aria-pressed="true"] {
+  color: var(--color-amber-hi);
+  box-shadow: inset 0 0 0 1px var(--color-amber), inset 0 0 9px #ec00263d;
+}
+[data-theme="blood"] .transport-controls .transport-toggle span,
+[data-theme="blood"] .theme-trigger span span {
+  box-shadow: 0 0 0 1px var(--metal);
+}
+[data-theme="blood"] .transport-controls button[role="switch"] > span {
+  box-shadow: var(--groove-shadow);
+}
+[data-theme="blood"] .transport-controls button[role="switch"] span span {
+  background: linear-gradient(#fff3e5, #c2948d);
+  box-shadow: 0 0 0 1px #440a12;
+}
+[data-theme="blood"] .transport-controls [role="slider"] > div:last-child {
+  background: var(--gem);
+  box-shadow: var(--bezel);
+}
+[data-theme="blood"] :is(.theme-menu, dialog) { box-shadow: 0 12px 36px #000b; }
+
+/* The notation layout needs a 200px lane between the two spindles. */
+@media (width < 332px) {
+  [data-theme="blood"] .tab-sheet { margin-inline: -7px; width: auto; }
 }

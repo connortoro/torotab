@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { FlipHorizontal2 } from "lucide-react";
 import { TabPlaybackEngine } from "@/lib/audio/playbackEngine";
 import { TabSong, TabTrack } from "@/lib/tab/types";
-import { FRET_FONT, loadCanvasFonts, TabTheme } from "@/lib/theme";
+import { FRET_FONT, isScrollTheme, loadCanvasFonts, TabTheme } from "@/lib/theme";
 
 interface FretboardViewProps {
   song: TabSong;
@@ -175,12 +175,12 @@ export const FretboardView: React.FC<FretboardViewProps> = React.memo(function F
       sctx.fillStyle = c.neckBoardBg;
       sctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
 
-      if ((theme.id === "nord" || theme.id === "folio") && sharedWoodReady && sharedWoodImg && sharedWoodImg.naturalWidth > 0) {
+      if (sharedWoodReady && sharedWoodImg && sharedWoodImg.naturalWidth > 0) {
         const woodPattern = sctx.createPattern(sharedWoodImg, "repeat");
         if (woodPattern) {
           sctx.save();
           sctx.globalCompositeOperation = "soft-light";
-          sctx.globalAlpha = theme.id === "folio" ? 0.48 : 0.15;
+          sctx.globalAlpha = isScrollTheme(theme.id) ? 0.48 : 0.15;
           sctx.fillStyle = woodPattern;
           sctx.fillRect(boardLeft, 4, boardRight - boardLeft, boardHeight - 8);
           sctx.restore();
@@ -200,10 +200,8 @@ export const FretboardView: React.FC<FretboardViewProps> = React.memo(function F
       const midY = (stringTop + stringBottom) / 2;
       sctx.fillStyle = c.inlay;
       const inlay = (x: number, y: number) => {
-        if (theme.id === "pulse") {
-          for (const dx of [-4, 0, 4]) sctx.fillRect(x + dx - 1, y - 2, 2, 4);
-        } else if (theme.id === "folio" || theme.id === "dusk") {
-          const waist = theme.id === "folio" ? 2.5 : 1.2;
+        if (isScrollTheme(theme.id)) {
+          const waist = 2.5;
           sctx.beginPath();
           sctx.moveTo(x, y - 7);
           sctx.quadraticCurveTo(x + waist, y - waist, x + 5, y);
@@ -283,7 +281,7 @@ export const FretboardView: React.FC<FretboardViewProps> = React.memo(function F
     }
 
     // When two-digit labels would touch, keep the numbers at the inlays.
-    const compactRuler = theme.id !== "nord" &&
+    const compactRuler = isScrollTheme(theme.id) &&
       Math.abs(getFretCenterX(NUM_FRETS) - getFretCenterX(NUM_FRETS - 1)) < 16;
     const activeByString = new Map<number, BoardMarker>();
     const activeFrets = new Set<number>();

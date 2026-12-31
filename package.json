@@ -12,12 +12,10 @@
   },
   "dependencies": {
     "@coderline/alphatab": "^1.6.3",
-    "@fontsource-variable/doto": "^6.0.0",
     "@fontsource-variable/fraunces": "^6.0.2",
-    "@fontsource-variable/space-grotesk": "^6.0.1",
     "@fontsource/almendra": "^6.0.0",
     "@fontsource/atkinson-hyperlegible": "^6.0.0",
-    "@fontsource/barlow-condensed": "^6.0.1",
+    "@fontsource/pirata-one": "^6.0.0",
     "@vercel/blob": "^2.9.0",
     "lucide-react": "^0.475.0",
     "next": "^15.2.0",

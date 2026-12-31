@@ -5,10 +5,8 @@ import { THEMES, themeVariables } from "@/lib/theme";
 import "@fontsource/atkinson-hyperlegible/latin-700.css";
 import "@fontsource-variable/fraunces";
 import "@fontsource-variable/fraunces/wght-italic.css";
-import "@fontsource-variable/space-grotesk";
 import "@fontsource/almendra/latin-700.css";
-import "@fontsource/barlow-condensed/latin-700.css";
-import "@fontsource-variable/doto";
+import "@fontsource/pirata-one/latin-400.css";
 import "./globals.css";
 import "./themes.css";
 

@@ -23,7 +23,7 @@ test("theme settings round-trip and retired palettes preserve other preferences"
     for (themeId of THEME_ORDER) {
       assert.equal(loadSettings().themeId, themeId);
     }
-    for (themeId of ["emerald", "terracotta", "rose", "violet", "volt", "constructor"]) {
+    for (themeId of ["emerald", "terracotta", "rose", "violet", "volt", "pulse", "dusk", "constructor"]) {
       const settings = loadSettings();
       assert.equal(settings.themeId, "nord");
       assert.equal(settings.leftHanded, true);
