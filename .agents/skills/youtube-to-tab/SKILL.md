@@ -1,11 +1,11 @@
 ---
 name: youtube-to-tab
-description: Transcribe a YouTube, Instagram Reel or TikTok guitar performance into a playable Guitar Pro tab, measure note timing against the recording, and optionally publish and verify the linked tab in ToroTab’s Vercel Blob library. Use for requests to convert, sync, or add a YouTube, Instagram Reel or TikTok performance to ToroTab.
+description: Transcribe a YouTube, Instagram Reel or TikTok guitar performance into a playable Guitar Pro tab, measure note timing against the recording, and automatically publish and verify the linked tab in ToroTab’s Vercel Blob library. Use for requests to convert, sync, or add a YouTube, Instagram Reel or TikTok performance to ToroTab.
 ---
 
 # YouTube to ToroTab
 
-Produce a playable score and a timing map for the exact recording. When asked to add, upload, publish, or push the performance to ToroTab, finish the library upload and verification. For transcription alone, return the local files. Publishing a tab does not require a Git push or a deployment.
+Produce a playable score and a timing map for the exact recording. After validation, automatically publish every completed transcription and sync map to the ToroTab library and verify the saved result. This applies even when the user supplies only a link or asks for a transcription. Skip publishing only if the user explicitly requests local files only or asks you to withhold publication. Publishing a tab does not require a Git push or a deployment.
 
 ## Work from the performance
 
@@ -54,9 +54,9 @@ sync="$work/performance.json"
 node "$skill/publish.mjs" "$tab" "$sync" --bundle "$work/performance.torotab"
 ```
 
-For manual upload, deliver the resulting single .torotab file as a downloadable artifact. It contains the original score, source ID and timing map. A request to prepare an upload file alone does not authorize publishing. The default command is offline. It runs ToroTab's actual parser and playback engine. Check the reported title, artist, bars, instrument, duration and interpolated attacks. Compare parsed note starts, durations, pitches and fingerings with the transcription. Check the beginning, middle, end and expressive transitions against the source. The timing round-trip checks math only. Correct errors before publishing.
+This offline validation step creates a downloadable .torotab bundle with the original score, source ID and timing map. It runs ToroTab's actual parser and playback engine. Check the reported title, artist, bars, instrument, duration and interpolated attacks. Compare parsed note starts, durations, pitches and fingerings with the transcription. Check the beginning, middle, end and expressive transitions against the source. The timing round-trip checks math only. Correct errors before publishing.
 
-When publishing is requested, use the configured Blob store. Omit the env-file flag if the token is already in the environment. Never print credentials. Run one import at a time because the library uses a shared index.
+Unless the user opted out, continue from validation to the following upload command without asking for confirmation. Use the configured Blob store. Omit the env-file flag if the token is already in the environment. Never print credentials. Run one import at a time because the library uses a shared index.
 
 ```sh
 node --env-file=.env.local "$skill/publish.mjs" "$tab" "$sync" --publish
@@ -64,4 +64,4 @@ node --env-file=.env.local "$skill/publish.mjs" "$tab" "$sync" --publish
 
 The helper reuses identical score bytes, attaches the video by ID and verifies the downloaded bytes, saved map, other links and search metadata. If the same video already has a different map, inspect it before using `--replace-sync` for an authorized correction. If a write is interrupted, check state with `--verify` in place of `--publish`. Reuse the same files to finish a missing link. Stop on unresolved conflicts or unexpected changes. Never clear or rebuild the shared index to retry a single import.
 
-Report the searchable title and artist, source link, passage, note and timing coverage, saved ID when published and any uncertainties. If browser testing is requested, open the search result, press Play, check the actual video against the sheet and fretboard, seek across a tempo change, change speed and test looping. Distinguish storage verification from live playback testing.
+If publishing or verification fails, return the local bundle and explain what remains unverified. Report the searchable title and artist, source link, passage, note and timing coverage, saved ID when published and any uncertainties. If browser testing is requested, open the search result, press Play, check the actual video against the sheet and fretboard, seek across a tempo change, change speed and test looping. Distinguish storage verification from live playback testing.
