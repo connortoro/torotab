@@ -196,6 +196,45 @@ test("linked playback follows the iframe, including paused seeks, buffering, rat
   assert.equal(time, 43.433, "fallback playback is independent of YouTube");
 });
 
+test("fixed-rate video can hand off to half-speed synth and resume at the same beat", async t => {
+  globalThis.window = { setInterval() { return 1; }, clearInterval() {} };
+  const engine = new TabPlaybackEngine();
+  t.after(() => { engine.destroy(); delete globalThis.window; });
+  const clock = { currentTime: 0 };
+  t.mock.method(engine.synth, "ready", async () => {});
+  t.mock.method(engine.synth, "ensureContext", () => clock);
+  t.mock.method(engine.synth, "playNote", () => {});
+  t.mock.getter(engine.synth, "currentTime", () => clock.currentTime);
+
+  let time = 0, state = 2;
+  const player = {
+    interpolatesTime: true,
+    getCurrentTime: () => time, getPlayerState: () => state,
+    seekTo(sec) { time = sec; },
+    playVideo() { state = 1; }, pauseVideo() { state = 2; },
+  };
+  const points = [{ beat: 0, seconds: 3 }, { beat: 8, seconds: 11 }];
+  engine.loadSong(example);
+  engine.setPerformance(points, player);
+  await engine.play();
+  time = 5;
+  engine.setPerformance(points);
+  engine.detachPlayer(player); // iframe cleanup
+  assert.equal(state, 2);
+  assert.equal(engine.getCurrentBeat(), 2);
+
+  engine.setTempoScale(.5);
+  await engine.play();
+  clock.currentTime = engine.anchorAudioTime + 4;
+  assert.equal(engine.getCurrentBeat(), 4);
+  assert.equal(time, 5);
+  engine.pause();
+  engine.setTempoScale(1);
+  engine.setPerformance(points, player);
+  assert.equal(time, 7);
+  assert.equal(engine.getCurrentBeat(), 4);
+});
+
 test("Canon retries only the failed instrument bank and reuses successful downloads", async t => {
   const { SampleLibrary } = load("../src/lib/audio/samples.ts");
   const library = new SampleLibrary();

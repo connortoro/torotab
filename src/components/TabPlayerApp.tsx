@@ -368,6 +368,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
   );
   const [backing, setBacking] = useState(DEFAULT_BACKING);
   const [trackIndex, setTrackIndex] = useState(initialTrackIdx);
+  const [sourceSlot, setSourceSlot] = useState<HTMLDivElement | null>(null);
   const [videoStatus, setVideoStatus] = useState<"loading" | "ready" | "fixedRate" | "off">(
     () => (initialBundle?.videos?.length ? "loading" : "off")
   );
@@ -1531,6 +1532,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
           >
             {savedTab && (
               <PerformancePanel
+                sourceSlot={sourceSlot}
                 preferredVideo={
                   imported?.tabId === savedTab.id ? imported.videoId : undefined
                 }
@@ -1724,6 +1726,8 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
 
             <Divider className="hidden min-[1400px]:block" />
 
+            <div ref={setSourceSlot} className="empty:hidden" />
+
             {/* Tempo */}
             <div className="ml-auto flex shrink-0 items-center gap-2 px-1 min-[1400px]:ml-0">
               <div className="flex shrink-0 items-center">
@@ -1780,7 +1784,7 @@ export const TabPlayerApp: React.FC<TabPlayerAppProps> = ({
                 min={25}
                 max={150}
                 disabled={fixedRate}
-                title={fixedRate ? "TikTok videos play at 1×" : undefined}
+                title={fixedRate ? "Turn on Synth to change speed" : undefined}
                 step={videoReady ? 25 : 5}
                 value={Math.round(tempoScale * 100)}
                 aria-valuetext={`${Math.round(tempoScale * 100)}%`}

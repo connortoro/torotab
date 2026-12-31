@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, Instagram, Video, Youtube } from "lucide-react";
 import { PerformancePlayer, PlayerState, TabPlaybackEngine } from "@/lib/audio/playbackEngine";
 import { PerformanceVideo, performanceId, validVideo, youtubeIdPattern, youtubeStart } from "@/lib/videoSync";
@@ -15,6 +16,7 @@ const DEFAULT_VIDEO_HEIGHT = 200;
 
 interface Props {
   id: string;
+  sourceSlot: HTMLDivElement | null;
   hasVideo: boolean;
   initialVideos?: PerformanceVideo[];
   preferredVideo?: string;
@@ -27,6 +29,7 @@ interface Props {
 export const PerformancePanel = React.memo(function PerformancePanel({
   id,
   preferredVideo,
+  sourceSlot,
   hasVideo,
   initialVideos,
   engine,
@@ -42,6 +45,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
     if (!initialVideos?.length || !preferredVideo) return 0;
     return Math.max(0, initialVideos.findIndex((item) => item.videoId === preferredVideo));
   });
+  const [synth, setSynth] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [height, setHeight] = useState<number | null>(null);
   const [maxHeight, setMaxHeight] = useState(DEFAULT_VIDEO_HEIGHT);
@@ -85,9 +89,11 @@ export const PerformancePanel = React.memo(function PerformancePanel({
 
     setError("");
     setAdding(false);
+    if (tabChanged || !initialVideos?.length) setSynth(false);
     if (initialVideos !== undefined) {
-      const nextIdx = preferredVideo
-        ? Math.max(0, initialVideos.findIndex((item) => item.videoId === preferredVideo))
+      const targetId = synth && !tabChanged ? video?.videoId : preferredVideo;
+      const nextIdx = targetId
+        ? Math.max(0, initialVideos.findIndex((item) => item.videoId === targetId))
         : 0;
       setVideos(initialVideos);
       setIndex(nextIdx);
@@ -103,7 +109,12 @@ export const PerformancePanel = React.memo(function PerformancePanel({
         if (nextVid && youtubeIdPattern.test(nextVid.videoId)) {
           void preloadYouTubeApi();
         }
-        if (sameVideo && player.current) {
+        if (synth && !tabChanged) {
+          if (JSON.stringify(nextVid.points) !== JSON.stringify(video?.points)) {
+            engine.setPerformance(nextVid.points);
+          }
+          onStatus("off");
+        } else if (sameVideo && player.current) {
           if (tabChanged || JSON.stringify(nextVid.points) !== JSON.stringify(video?.points)) {
             connect(nextVid, player.current);
           }
@@ -123,7 +134,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
       }
       onStatus("off");
     }
-  }, [id, initialVideos, hasVideo, preferredVideo, engine, onStatus, connect, video]);
+  }, [id, initialVideos, hasVideo, preferredVideo, engine, onStatus, connect, video, synth]);
 
   // If mounted with initialVideos containing a video, signal loading & pre-warm YT API immediately
   useEffect(() => {
@@ -173,7 +184,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
     // can grow the video again after it has been made smaller.
     const el = panel.current;
     const container = el?.parentElement;
-    if (!el || !container || collapsed) return;
+    if (!el || !container || collapsed || synth) return;
     const measure = () => {
       const availableWidth = container.clientWidth - (el.offsetWidth - el.clientWidth) - VIDEO_PADDING * 2;
       const limit = video && !youtubeIdPattern.test(video.videoId)
@@ -192,7 +203,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [video, collapsed]);
+  }, [video, collapsed, synth]);
 
   const clampHeight = useCallback(
     (value: number) =>
@@ -220,6 +231,7 @@ export const PerformancePanel = React.memo(function PerformancePanel({
       setError(message);
       const currentVideo = activeVideoRef.current;
       if (unavailable && currentVideo) {
+        setSynth(true);
         engine.setPerformance(currentVideo.points);
         onStatus("off");
       } else {
@@ -345,16 +357,50 @@ export const PerformancePanel = React.memo(function PerformancePanel({
     );
   }
 
+  function toggleSynth() {
+    if (!video) return;
+    setError("");
+    setSynth(!synth);
+    if (!synth) {
+      // Detach before the iframe unmounts so we can read its final beat.
+      engine.setPerformance(video.points);
+      onStatus("off");
+    } else {
+      engine.pause();
+      onStatus("loading");
+    }
+  }
+
   return (
     <section
       ref={panel}
+      hidden={synth && !error}
       data-performance
       className="paper-card sticky top-2 z-20 w-fit max-w-full self-center overflow-hidden rounded-xl border border-line bg-ink-1 text-xs text-fg-1 shadow-md"
       style={{ contain: "layout style" }}
     >
+      {sourceSlot && createPortal(
+        <button
+          type="button"
+          role="switch"
+          aria-checked={synth}
+          title={synth ? "Switch to video playback" : "Use synth playback for adjustable speed"}
+          onClick={toggleSynth}
+          className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-fg-1 hover:bg-fg-0/[0.06] hover:text-fg-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber/60"
+        >
+          <span
+            aria-hidden="true"
+            className={`flex h-3.5 w-6 items-center rounded-full p-0.5 transition-colors ${synth ? "bg-amber" : "bg-fg-0/20"}`}
+          >
+            <span className={`size-2.5 rounded-full transition-transform ${synth ? "translate-x-2.5 bg-ink-0" : "bg-fg-1"}`} />
+          </span>
+          Synth
+        </button>,
+        sourceSlot
+      )}
       <div
         className={`video-frame ${isResizing ? "pointer-events-none" : ""}`}
-        hidden={collapsed}
+        hidden={collapsed || synth}
         style={{
           padding: VIDEO_PADDING,
           height: videoHeight + VIDEO_PADDING * 2,
@@ -362,17 +408,19 @@ export const PerformancePanel = React.memo(function PerformancePanel({
           maxWidth: "100%",
         }}
       >
-        <Player
-          key={instagram || tiktok ? video.videoId : "youtube"}
-          videoId={video.videoId}
-          startSeconds={video.points[0]?.seconds ?? 0}
-          onReady={handlePlayerReady}
-          onError={handlePlayerError}
-          onRate={handlePlayerRate}
-          onState={handlePlayerState}
-        />
+        {!synth && (
+          <Player
+            key={instagram || tiktok ? video.videoId : "youtube"}
+            videoId={video.videoId}
+            startSeconds={video.points[0]?.seconds ?? 0}
+            onReady={handlePlayerReady}
+            onError={handlePlayerError}
+            onRate={handlePlayerRate}
+            onState={handlePlayerState}
+          />
+        )}
       </div>
-      <div className={`flex items-center gap-1 px-1 ${collapsed ? "" : "@container"}`}>
+      <div hidden={synth} className={`flex items-center gap-1 px-1 ${collapsed ? "" : "@container"}`}>
         <div className={`flex items-center gap-1 ${collapsed ? "" : "min-w-0 flex-1"}`}>
           {tiktok ? (
             <a
