@@ -5,7 +5,17 @@ export interface MeasureAnchor {
   x: number;
 }
 
+export interface ChordRoll {
+  beat: number;
+  fromString: number;
+  toString: number;
+  /** Distance left of the onset, before applying the measure's font scale. */
+  offset: number;
+  source: "brush" | "written";
+}
+
 export interface MeasureLayout {
+  rolls: ChordRoll[];
   measure: TabMeasure;
   xStart: number;
   xEnd: number;
@@ -24,6 +34,7 @@ export interface SheetRowLayout {
 }
 
 interface ColumnNote {
+  note: TabNote;
   stringIndex: number;
   halfWidth: number;
   rightExtra: number;
@@ -44,6 +55,8 @@ interface ClearanceEdge {
 }
 
 interface MeasureMetric {
+  rolls: ChordRoll[];
+  inset: number;
   measure: TabMeasure;
   duration: number;
   columns: OnsetColumn[];
@@ -92,6 +105,56 @@ function solveMinSpan(
   return lo[nodeCount - 1];
 }
 
+// Prefer the stroke encoded by Guitar Pro. Some arrangements spell out the
+// sweep as individual short notes instead. Never change their playback times.
+function findRolls(columns: OnsetColumn[]): ChordRoll[] {
+  const rolls: ChordRoll[] = [];
+  const single = (column: OnsetColumn) => {
+    if (column.notes.length !== 1) return;
+    const { note } = column.notes[0];
+    if (note.isDead || note.isTiedContinuation || note.legato || note.slideOut || note.hasBend) return;
+    return note;
+  };
+
+  for (let i = 0; i < columns.length; i++) {
+    const col = columns[i];
+    const offset = col.maxHalfWidth + 7.5;
+    if (col.notes.length > 1) {
+      const marked = col.notes.filter(({ note }) =>
+        !note.isTiedContinuation && note.brushDelayBeats !== undefined
+      ).sort((a, b) => a.note.brushDelayBeats! - b.note.brushDelayBeats!);
+      if (marked.length < 2) continue;
+      const first = marked[0], last = marked[marked.length - 1];
+      if (first.stringIndex !== last.stringIndex && first.note.brushDelayBeats !== last.note.brushDelayBeats) {
+        rolls.push({ beat: col.beat, fromString: first.stringIndex, toString: last.stringIndex, offset, source: "brush" });
+      }
+      continue;
+    }
+
+    // Require a continuous, one-way run across at least three strings,
+    // resolving onto a longer note. Allow a skipped string after the bass.
+    const first = single(col);
+    if (!first || first.durationBeats >= ROLL_DT_THRESHOLD) continue;
+    let last = first;
+    let j = i;
+    while (j + 1 < columns.length && last.durationBeats < ROLL_DT_THRESHOLD) {
+      const next = single(columns[j + 1]);
+      if (!next || next.startBeat - first.startBeat > 0.375 + ONSET_EPSILON ||
+          Math.abs(next.startBeat - last.startBeat - last.durationBeats) > ONSET_EPSILON) break;
+      const step = next.stringIndex - last.stringIndex;
+      if (!step || Math.abs(step) > (j === i ? 2 : 1) ||
+          step * (last.stringIndex - first.stringIndex) < 0) break;
+      last = next;
+      j++;
+    }
+    if (j - i >= 2 && last.durationBeats >= ROLL_DT_THRESHOLD) {
+      rolls.push({ beat: col.beat, fromString: first.stringIndex, toString: last.stringIndex, offset, source: "written" });
+      i = j;
+    }
+  }
+  return rolls;
+}
+
 function buildMeasureMetric(
   measure: TabMeasure,
   measureNotes: TabNote[]
@@ -123,6 +186,7 @@ function buildMeasureMetric(
     }
 
     const colNote: ColumnNote = {
+      note: n,
       stringIndex: n.stringIndex,
       halfWidth,
       rightExtra,
@@ -142,6 +206,10 @@ function buildMeasureMetric(
       });
     }
   }
+
+  const rolls = findRolls(columns);
+  const rollAt = new Map(rolls.map(roll => [roll.beat, roll]));
+  const inset = BAR_INSET + (columns.length && rollAt.has(columns[0].beat) ? 9 : 0);
 
   // Build two clearance DAGs over nodes 0..k-1 (columns) and k (closing barline):
   // - hardEdges: exact non-overlapping minimums so notes, slides, and bends never collide
@@ -177,6 +245,16 @@ function buildMeasureMetric(
 
   for (let i = 0; i < k; i++) {
     const col = columns[i];
+    const roll = rollAt.get(col.beat);
+    if (roll) {
+      // The wave crosses even skipped strings. Keep earlier frets and
+      // technique marks out of its path, including those on other strings.
+      for (const prev of lastOnString.values()) {
+        const minPx = prev.halfWidth + prev.rightExtra + roll.offset + 7;
+        hardEdges.push({ from: prev.idx, to: i, minPx });
+        comfortEdges.push({ from: prev.idx, to: i, minPx: minPx + 3 });
+      }
+    }
 
     for (let j = 0; j < col.notes.length; j++) {
       const note = col.notes[j];
@@ -256,7 +334,7 @@ function buildMeasureMetric(
 
   // Keep short pickups and rests wide enough for the measure label.
   const hardContentW = Math.max(
-    96 - BAR_INSET,
+    96 - inset,
     k > 0 ? solveMinSpan(k + 1, hardEdges, leadingPad) : 0
   );
   const comfortContentW = Math.max(
@@ -266,6 +344,8 @@ function buildMeasureMetric(
 
   return {
     measure,
+    rolls,
+    inset,
     duration,
     columns,
     hardEdges,
@@ -286,7 +366,7 @@ function finalizeMeasureLayout(
   const duration = metric.duration;
   const mEnd = mStart + duration;
   const xEnd = xStart + allocWidth;
-  const scaledLeftPad = BAR_INSET * fontScale;
+  const scaledLeftPad = metric.inset * fontScale;
   const contentStart = Math.min(xEnd, xStart + scaledLeftPad);
   const contentW = Math.max(0, xEnd - contentStart);
 
@@ -297,6 +377,7 @@ function finalizeMeasureLayout(
   if (k === 0 || contentW <= ONSET_EPSILON) {
     return {
       measure: m,
+      rolls: metric.rolls,
       xStart,
       xEnd,
       width: allocWidth,
@@ -323,6 +404,7 @@ function finalizeMeasureLayout(
   if (linearOk) {
     return {
       measure: m,
+      rolls: metric.rolls,
       xStart,
       xEnd,
       width: allocWidth,
@@ -441,6 +523,7 @@ function finalizeMeasureLayout(
 
   return {
     measure: m,
+    rolls: metric.rolls,
     xStart,
     xEnd,
     width: allocWidth,
@@ -519,6 +602,7 @@ export function buildSheetLayout(
   while (start < metrics.length) {
     let end = start;
     let beats = 0;
+    let insets = 0;
     let rowHardMinPxPerBeat = 0;
     let rowComfortablePxPerBeat = 0;
     while (end < metrics.length && end - start < maxPerRow) {
@@ -534,16 +618,16 @@ export function buildSheetLayout(
         nextHard,
         nextComfortable * 0.92
       );
-      const needed = (end - start + 1) * BAR_INSET + nextBeats * targetPxPerBeat;
+      const needed = insets + next.inset + nextBeats * targetPxPerBeat;
       if (end > start && needed > safeLaneWidth) break;
       beats = nextBeats;
+      insets += next.inset;
       rowHardMinPxPerBeat = nextHard;
       rowComfortablePxPerBeat = nextComfortable;
       end++;
     }
 
     const count = end - start;
-    const insets = count * BAR_INSET;
     // Only shrink glyphs for a single bar that cannot fit at full size.
     const fontScale = Math.max(
       MIN_FONT_SCALE,
@@ -554,7 +638,7 @@ export function buildSheetLayout(
       // Keep a partial last line on the preceding grid when space allows.
       const reference =
         previousPxPerBeat ??
-        ((safeLaneWidth / maxPerRow - BAR_INSET) * count) / beats;
+        (safeLaneWidth / maxPerRow * count - insets) / beats;
       pxPerBeat = Math.min(
         pxPerBeat,
         Math.max(reference, songTargetPxPerBeat, rowHardMinPxPerBeat)
@@ -566,7 +650,7 @@ export function buildSheetLayout(
     let cursorX = laneLeft;
     for (let i = start; i < end; i++) {
       const metric = metrics[i];
-      const width = BAR_INSET * fontScale + metric.duration * pxPerBeat;
+      const width = metric.inset * fontScale + metric.duration * pxPerBeat;
       const ml = finalizeMeasureLayout(metric, cursorX, width, fontScale);
       measures.push(ml);
       cursorX = ml.xEnd;

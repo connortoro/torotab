@@ -128,7 +128,7 @@ function resolveVisualBendType(note: TabNote): BendType {
   return "bend";
 }
 
-function drawBendArrowhead(
+function drawArrowhead(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -148,6 +148,41 @@ function drawBendArrowhead(
   }
   ctx.closePath();
   ctx.fill();
+}
+
+function drawChordRoll(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  fromY: number,
+  toY: number,
+  scale: number,
+  ink: string,
+  paper: string | CanvasPattern
+) {
+  // Draw in playing order. On a tab staff a bass-first roll points up.
+  ctx.save();
+  ctx.translate(x, fromY);
+  ctx.scale(scale, Math.sign(toY - fromY) * scale);
+  const length = Math.abs(toY - fromY) / scale;
+  const waves = Math.max(2, Math.round((length - 4) / 5));
+  const step = (length - 4) / waves;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  for (let i = 0; i < waves; i++) {
+    const y = i * step;
+    const dx = i % 2 ? -2.7 : 2.7;
+    ctx.bezierCurveTo(dx, y + step / 3, dx, y + step * 2 / 3, 0, y + step);
+  }
+  ctx.lineCap = "round";
+  ctx.strokeStyle = paper;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.fillStyle = ink;
+  drawArrowhead(ctx, 0, length, "down");
+  ctx.restore();
 }
 
 function drawBendNotation(
@@ -185,7 +220,7 @@ function drawBendNotation(
     ctx.moveTo(startX, ny + 1);
     ctx.quadraticCurveTo(tipX, ny + 1, tipX, tipY + 3.5);
     ctx.stroke();
-    drawBendArrowhead(ctx, tipX, tipY, "up");
+    drawArrowhead(ctx, tipX, tipY, "up");
     labelX = tipX;
   } else if (bendType === "bendRelease") {
     const peakX = startX + 9.5 * scale;
@@ -195,13 +230,13 @@ function drawBendNotation(
     ctx.moveTo(startX, ny + 1);
     ctx.quadraticCurveTo(peakX, ny + 1, peakX, tipY + 3.5);
     ctx.stroke();
-    drawBendArrowhead(ctx, peakX, tipY, "up");
+    drawArrowhead(ctx, peakX, tipY, "up");
 
     ctx.beginPath();
     ctx.moveTo(peakX + 2, tipY + 2.5);
     ctx.quadraticCurveTo(endX, tipY + 2.5, endX, ny - 2.5);
     ctx.stroke();
-    drawBendArrowhead(ctx, endX, ny + 1, "down");
+    drawArrowhead(ctx, endX, ny + 1, "down");
 
     labelX = peakX + 2;
   } else if (bendType === "prebend") {
@@ -210,7 +245,7 @@ function drawBendNotation(
     ctx.moveTo(x, ny + 1);
     ctx.lineTo(x, tipY + 3.5);
     ctx.stroke();
-    drawBendArrowhead(ctx, x, tipY, "up");
+    drawArrowhead(ctx, x, tipY, "up");
     labelX = x;
   } else if (bendType === "prebendRelease") {
     const x = startX + 5 * scale;
@@ -220,13 +255,13 @@ function drawBendNotation(
     ctx.moveTo(x, ny + 1);
     ctx.lineTo(x, tipY + 3.5);
     ctx.stroke();
-    drawBendArrowhead(ctx, x, tipY, "up");
+    drawArrowhead(ctx, x, tipY, "up");
 
     ctx.beginPath();
     ctx.moveTo(x + 2, tipY + 2.5);
     ctx.quadraticCurveTo(endX, tipY + 2.5, endX, ny - 2.5);
     ctx.stroke();
-    drawBendArrowhead(ctx, endX, ny + 1, "down");
+    drawArrowhead(ctx, endX, ny + 1, "down");
 
     labelX = x + 2;
   } else if (bendType === "release") {
@@ -235,7 +270,7 @@ function drawBendNotation(
     ctx.moveTo(startX, tipY + 3);
     ctx.quadraticCurveTo(endX, tipY + 3, endX, ny - 2.5);
     ctx.stroke();
-    drawBendArrowhead(ctx, endX, ny + 1, "down");
+    drawArrowhead(ctx, endX, ny + 1, "down");
     showLabel = !note.isTiedContinuation;
     labelX = startX + 2;
   }
@@ -658,6 +693,24 @@ function drawRow(p: DrawRowParams) {
         ctx.lineTo(nx + 18, ny + 3.5);
       }
       ctx.stroke();
+    }
+  }
+
+  // Draw once per roll, above sustain tails and below the playhead.
+  for (const measure of row.measures) {
+    for (const roll of measure.rolls) {
+      const elapsed = playheadBeat - roll.beat;
+      const past = isPastRow || (isActiveRow && elapsed > 0.5);
+      const ink = past ? c.slurPast : isActiveRow && elapsed >= -0.03 ? c.accent : c.accent2;
+      drawChordRoll(
+        ctx,
+        beatToX(roll.beat) - roll.offset * measure.fontScale,
+        stringTop + roll.fromString * stringSpacing,
+        stringTop + roll.toString * stringSpacing,
+        measure.fontScale,
+        ink,
+        paper
+      );
     }
   }
 

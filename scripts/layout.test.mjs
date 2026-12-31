@@ -296,3 +296,43 @@ test("held notes span rows without repeated frets or extra spacing", () => {
   assert.deepEqual(sheetNotesByRow(rows, track.notes), [[attacks[0]], attacks]);
   assert.equal(track.notes.length, 5);
 });
+
+test("brushes follow string attack order and clear the barline and previous fret", () => {
+  const { song, track } = makeSong([[
+    [0, 0, 12, { brushDelayBeats: 0 }],
+    [0, 2, 10, { brushDelayBeats: 0.125 }],
+    [0, 5, 0, { isTiedContinuation: true, brushDelayBeats: 0 }],
+    [1, 3, 11],
+    [1.125, 0, 0, { brushDelayBeats: 0.25 }],
+    [1.125, 4, 2, { brushDelayBeats: 0.125 }],
+    [1.125, 5, 0, { brushDelayBeats: 0 }],
+    [2, 1, 0], [2, 3, 2],
+  ]]);
+  for (const width of [200, 900]) {
+    const [row] = buildSheetLayout(song, track, 64, width, 1);
+    const bar = row.measures[0];
+    assert.deepEqual(bar.rolls.map(r => [r.beat, r.fromString, r.toString, r.source]), [
+      [0, 0, 2, "brush"], [1.125, 5, 0, "brush"],
+    ]);
+    const [first, second] = bar.rolls;
+    assert.ok(rowBeatToX(row, 0) - first.offset * bar.fontScale > bar.xStart + 4);
+    assert.ok(rowBeatToX(row, second.beat) - second.offset * bar.fontScale >
+      rowBeatToX(row, 1) + 15 * bar.fontScale);
+    assert.ok(Math.abs(rowXToBeat(row, rowBeatToX(row, 1.125)) - 1.125) < 1e-6);
+  }
+});
+
+test("written rolls preserve note timing and exclude ornaments, rests and direction changes", () => {
+  const { song, track } = makeSong([[
+    [0, 5, 3, { durationBeats: 0.125 }], [0.125, 3, 0, { durationBeats: 0.0625 }],
+    [0.1875, 2, 0, { durationBeats: 0.0625 }], [0.25, 1, 1],
+    [1, 2, 0, { durationBeats: 0.125 }], [1.125, 1, 2, { durationBeats: 0.125 }], [1.25, 2, 0],
+    [2, 0, 2, { durationBeats: 0.125 }], [2.125, 1, 1, { durationBeats: 0.125, legato: "hammer" }], [2.25, 2, 0],
+    [3, 4, 3, { durationBeats: 0.0625 }], [3.125, 3, 2, { durationBeats: 0.125 }], [3.25, 2, 0],
+  ]]);
+  const before = structuredClone(track.notes);
+  const [row] = buildSheetLayout(song, track, 64, 600, 1);
+  assert.deepEqual(row.measures[0].rolls.map(r => [r.beat, r.fromString, r.toString, r.source]),
+    [[0, 5, 1, "written"]]);
+  assert.deepEqual(track.notes, before);
+});
